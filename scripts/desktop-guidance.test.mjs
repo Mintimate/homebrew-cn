@@ -2,20 +2,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { buildSystemPrompt, shouldCheckDesktopConfigurationFirst } from '../agents/chat/_prompt.ts';
-import { __desktopGuidanceTestHooks as hooks } from '../agents/chat/index.ts';
+import { __agentTestHooks as hooks } from '../agents/chat/index.ts';
 import { analyzeHomebrewText, generateFixScript, inferFixOptions } from '../agents/chat/_tools.ts';
-import { HOMEBREW_CN_CONFIGURE_COMMAND, HOMEBREW_CN_LINUX_CONFIGURE_COMMAND, HOMEBREW_CN_RESTORE_OFFICIAL_REPLY, buildIntentClassificationPrompt } from '../agents/chat/_skill.ts';
+import {
+  HOMEBREW_CN_CONFIGURE_COMMAND,
+  HOMEBREW_CN_LINUX_CONFIGURE_COMMAND,
+  HOMEBREW_CN_RESTORE_OFFICIAL_REPLY,
+  buildIntentClassificationPrompt,
+} from '../agents/chat/_skill.ts';
 
-const intent = (route) => ({ ok: true, route, is_homebrew_related: true, needs_sandbox: route === 'mirror_probe_deep', reason: 'classifier response' });
-
-test('desktop-only failures use configuration guidance without pretending to diagnose the Mac', () => {
+test('desktop-only failures restrict tools to configuration guidance without running a cloud probe', () => {
   for (const message of ['BrewUI 下载很慢', '终端已经换源，桌面端还是失败', '从 Dock 打开 GUI 不读取 .zshrc', 'BrewUI 很慢，不要在线检测镜像，只看配置']) {
     assert.equal(shouldCheckDesktopConfigurationFirst(message), true, message);
-    for (const route of ['mirror_probe_deep', 'analysis_fix']) {
-      const result = hooks.applyDesktopIntentGuard(intent(route), message);
-      assert.equal(result.route, 'general_homebrew', message);
-      assert.equal(result.needs_sandbox, false);
-    }
     assert.deepEqual(hooks.getAllowedTools(message), ['formula_check']);
   }
 });
@@ -23,29 +21,40 @@ test('desktop-only failures use configuration guidance without pretending to dia
 test('desktop users can still explicitly request network diagnostics', () => {
   for (const message of ['BrewUI 很慢，帮我在线检测镜像', 'BrewUI 很慢，请帮我测速', 'BrewUI 下载失败，测一下网络', 'BrewUI is slow; please test the mirrors']) {
     assert.equal(shouldCheckDesktopConfigurationFirst(message), false, message);
-    assert.equal(hooks.applyDesktopIntentGuard(intent('mirror_probe_deep'), message).route, 'mirror_probe_deep');
     assert.ok(hooks.getAllowedTools(message).includes('mirror_probe_deep'));
   }
-  assert.equal(hooks.applyDesktopIntentGuard(intent('mirror_probe_deep'), 'brew 下载很慢').route, 'mirror_probe_deep');
-});
-
-test('desktop configuration guidance disables optional thinking before generic error heuristics', () => {
-  for (const message of ['BrewUI 下载很慢', '终端已换源但桌面端更新失败', 'BrewUI failed to download; check my configuration']) {
-    assert.equal(hooks.needsThinking(message), false, message);
-    assert.equal(hooks.needsThinking(message, 'HOMEBREW_API_DOMAIN=https://mirror.example/homebrew-bottles/api'), false, message);
-  }
-  assert.equal(hooks.needsThinking('brew update failed with an SSL error'), true);
-  assert.equal(hooks.needsThinking('BrewUI 下载失败，请在线检测镜像'), true);
-});
-
-test('desktop guard preserves restore, package, PATH and unrelated routes', () => {
-  for (const route of ['restore_official', 'formula_check', 'brew_missing', 'reject']) {
-    assert.equal(hooks.applyDesktopIntentGuard(intent(route), 'BrewUI 镜像配置').route, route);
-  }
+  assert.ok(hooks.getAllowedTools('brew 下载很慢').includes('mirror_probe_deep'));
   assert.equal(shouldCheckDesktopConfigurationFirst('Docker Desktop 怎么安装'), false);
 });
 
-test('generated skill supplies desktop support, shared config and routing rules', () => {
+test('optional thinking stays off by default for fast streaming and activates only for complex error logs', () => {
+  for (const message of [
+    '如何恢复官方源？',
+    'BrewUI 下载很慢',
+    '终端已换源但桌面端更新失败',
+    'BrewUI failed to download; check my configuration',
+    'brew update failed with an SSL error',
+  ]) {
+    assert.equal(hooks.needsThinking(message), false, message);
+  }
+  assert.equal(
+    hooks.needsThinking('BrewUI 下载很慢', 'HOMEBREW_API_DOMAIN=https://mirror.example/homebrew-bottles/api\n'.repeat(4)),
+    false,
+    'desktop configuration check keeps thinking disabled even with extra context',
+  );
+  assert.equal(
+    hooks.needsThinking(
+      ['$ brew update', 'fatal: unable to access remote', 'SSL_ERROR_SYSCALL', 'Error: exit code 128'].join('\n'),
+    ),
+    true,
+  );
+  assert.equal(
+    hooks.needsThinking('请看这份报错', 'line\n'.repeat(30)),
+    true,
+  );
+});
+
+test('generated skill supplies desktop support, shared config, direct streaming rules, and routing guidance', () => {
   const prompt = buildSystemPrompt('BrewUI 换源');
   assert.match(prompt, /macOS 26/);
   assert.match(prompt, /--no-rcs --no-global-rcs/);
@@ -53,21 +62,18 @@ test('generated skill supplies desktop support, shared config and routing rules'
   assert.match(prompt, /NAME=value/);
   assert.match(prompt, /\$\(brew --prefix\)\/etc\/homebrew\/brew\.env/);
   assert.ok(prompt.includes(HOMEBREW_CN_CONFIGURE_COMMAND));
+  assert.match(prompt, /Stream directly|streaming/i);
   assert.match(buildIntentClassificationPrompt(), /终端已换源但桌面端很慢/);
 });
 
-test('direct restore reply comes from the skill and covers persistent GUI configuration', async () => {
+test('restore-official skill reference stays synchronized and covers persistent GUI configuration', () => {
   const reference = readFileSync(new URL('../skills/homebrew-cn-agent/references/restore-official.md', import.meta.url), 'utf8');
   assert.equal(HOMEBREW_CN_RESTORE_OFFICIAL_REPLY, reference.split('## Direct Reply\n')[1].trim());
-  const chunks = [];
-  for await (const chunk of hooks.runDirectRestoreOfficial()) chunks.push(chunk);
-  const event = chunks.map(chunk => JSON.parse(chunk.replace(/^data: /, '').trim())).find(item => item.type === 'ai_response');
-  assert.equal(event.content, HOMEBREW_CN_RESTORE_OFFICIAL_REPLY);
-  assert.ok(event.content.includes(HOMEBREW_CN_CONFIGURE_COMMAND));
-  assert.ok(event.content.includes(HOMEBREW_CN_LINUX_CONFIGURE_COMMAND));
-  assert.match(event.content, /brew\.env/);
-  assert.match(event.content, /HOMEBREW_BREW_GIT_REMOTE HOMEBREW_CORE_GIT_REMOTE HOMEBREW_BOTTLE_DOMAIN HOMEBREW_API_DOMAIN/);
-  assert.match(event.content, /退出后重新打开 BrewUI/);
+  assert.ok(HOMEBREW_CN_RESTORE_OFFICIAL_REPLY.includes(HOMEBREW_CN_CONFIGURE_COMMAND));
+  assert.ok(HOMEBREW_CN_RESTORE_OFFICIAL_REPLY.includes(HOMEBREW_CN_LINUX_CONFIGURE_COMMAND));
+  assert.match(HOMEBREW_CN_RESTORE_OFFICIAL_REPLY, /brew\.env/);
+  assert.match(HOMEBREW_CN_RESTORE_OFFICIAL_REPLY, /HOMEBREW_BREW_GIT_REMOTE HOMEBREW_CORE_GIT_REMOTE HOMEBREW_BOTTLE_DOMAIN HOMEBREW_API_DOMAIN/);
+  assert.match(HOMEBREW_CN_RESTORE_OFFICIAL_REPLY, /退出后重新打开 BrewUI/);
 });
 
 test('legacy mirror exports produce an interactive migration, not more profile exports', () => {
