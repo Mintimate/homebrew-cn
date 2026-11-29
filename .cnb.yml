@@ -1,3 +1,6 @@
+include:
+  - .cnb/pipeline/deploy-edgeone.yml
+
 .sync-to-github: &sync-to-github
   - name: 同步到 GitHub
     imports:

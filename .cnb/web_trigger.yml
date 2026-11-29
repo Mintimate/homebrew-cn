@@ -1,0 +1,22 @@
+branch:
+  - buttons:
+      - name: 部署到 EdgeOne Makers
+        description: 构建并部署 homebrew-cn 到 EdgeOne Makers（${DEPLOY_ENV}）
+        event: web_trigger_deploy_edgeone
+        groupName: EdgeOne Makers 部署
+        isDefault: true
+        inputs:
+          DEPLOY_ENV:
+            name: 部署环境
+            type: select
+            required: true
+            default: production
+            options:
+              - name: 生产环境 (production)
+                value: production
+              - name: 预览环境 (preview)
+                value: preview
+          RUN_TESTS:
+            name: 部署前运行测试
+            type: switch
+            default: true

@@ -1,0 +1,37 @@
+# 通过 CNB 自定义按钮（.cnb/web_trigger.yml）手动触发构建并部署到 EdgeOne Makers
+$:
+  web_trigger_deploy_edgeone:
+    - name: 部署到 EdgeOne Makers
+      lock:
+        key: deploy-edgeone-homebrew-cn-$DEPLOY_ENV
+        expires: 900
+        wait: true
+        timeout: 600
+        cancel-in-wait: true
+      imports:
+        - https://cnb.cool/Mintimate/secret/-/blob/main/EdgeOnePage.yaml
+      docker:
+        image: node:24
+        volumes:
+          - /root/.npm:copy-on-write
+      stages:
+        - name: 安装依赖
+          script: npm install --no-audit --no-fund
+        - name: 校验与构建
+          script: |
+            npm run build
+            npm run typecheck
+            if [ "${RUN_TESTS:-true}" = "true" ]; then
+              npm test
+            fi
+        - name: 部署到 EdgeOne Makers
+          script: |
+            if [ -z "${EO_SECRET:-}" ]; then
+              echo "❌ 未读取到 EO_SECRET，请在密钥仓库配置 EO_SECRET" >&2
+              exit 1
+            fi
+            set -- --platform skill-unknown --skip-ai-gateway-sync -n homebrew-cn -t "$EO_SECRET"
+            if [ "${DEPLOY_ENV:-production}" = "preview" ]; then
+              set -- -e preview "$@"
+            fi
+            PAGES_SOURCE=skills npx --yes edgeone@latest makers deploy "$@"

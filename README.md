@@ -316,6 +316,15 @@ npm test
 
 ### EdgeOne Makers 部署
 
+#### 方式一：CNB 仓库页面一键触发部署
+
+仓库已内置 CNB 自定义按钮（`.cnb/web_trigger.yml`）与部署流水线（`.cnb/pipeline/deploy-edgeone.yml`）：
+
+1. 在 CNB 密钥仓库 `https://cnb.cool/Mintimate/secret/-/blob/main/homebrew-cn.yaml` 中配置 `EO_SECRET`（EdgeOne Makers API Token）；若配置了 `allow_events` 白名单，需放行 `web_trigger_deploy_edgeone`。
+2. 打开 CNB 仓库对应分支的代码详情页，点击 **「部署到 EdgeOne Makers」**，选择部署环境（`production` / `preview`）及是否在部署前运行测试，确认后即可自动完成依赖安装、构建、校验与远程部署。
+
+#### 方式二：本地 CLI 部署
+
 部署前先停止当前项目的 `edgeone makers dev`。开发热更新与生产打包共用 `.edgeone/`，同时运行可能覆盖生产云函数产物（例如混入本地监听端口），导致线上 `INTERNAL_CLOUD_FUNCTION_NOT_READY`。不要通过手改生成文件修复，应停止开发服务后重新构建部署。
 
 ```bash
