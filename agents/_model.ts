@@ -38,6 +38,7 @@ export function createGatewayClient(env: AgentEnv) {
   const client = new OpenAI({
     apiKey: env.AI_GATEWAY_API_KEY,
     baseURL: env.AI_GATEWAY_BASE_URL,
+    timeout: 60_000,
     defaultHeaders: {
       'http-referer': env.AI_GATEWAY_HTTP_REFERER || 'https://brew-cn.mintimate.cn',
       'x-title': env.AI_GATEWAY_TITLE || 'Homebrew CN Agent',

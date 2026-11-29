@@ -1,4 +1,4 @@
-import { Agent, run, type Session } from '@openai/agents';
+import { Agent, Runner, type Session } from '@openai/agents';
 import {
   createGatewayClient,
   createGatewayModel,
@@ -27,13 +27,15 @@ import {
 const logger = createLogger('chat');
 const AGENT_NAME = 'homebrew-cn Agent';
 const AGENT_ROUTE_PATH = '/chat';
+const MAX_MESSAGE_CHARS = 24_000;
+const runner = new Runner({ tracingDisabled: true });
 
 export async function onRequestPost(context: any) {
   const body = context.request?.body ?? {};
   const message = typeof body.message === 'string' ? redactDiagnosticText(body.message.trim()) : '';
   const extraContext = typeof body.context === 'string' ? redactDiagnosticText(body.context) : undefined;
   const pastedImages = normalizePastedImages(body.images);
-  const signal = context.request?.signal as AbortSignal | undefined;
+  const requestSignal = context.request?.signal as AbortSignal | undefined;
 
   let conversationId = context.conversation_id as string | undefined;
   if (!conversationId && context.request?.headers) {
@@ -45,8 +47,20 @@ export async function onRequestPost(context: any) {
     return jsonResponse({ error: "'message' is required" }, 400);
   }
 
+  if (message.length + (extraContext?.length ?? 0) > MAX_MESSAGE_CHARS) {
+    return jsonResponse({ error: 'Message exceeds the request limit.' }, 413);
+  }
+
   if (!conversationId) {
     return jsonResponse({ error: "Missing required 'makers-conversation-id' header" }, 400);
+  }
+
+  let env: AgentEnv;
+  try {
+    env = getAgentEnv(context.env);
+  } catch (error) {
+    logger.error('Invalid configuration:', error);
+    return jsonResponse({ error: 'Agent configuration is unavailable.' }, 503);
   }
 
   const observability = createObservabilityContext(context, conversationId, {
@@ -55,7 +69,6 @@ export async function onRequestPost(context: any) {
     messageLength: message.length,
   });
 
-  const env = getAgentEnv(context.env);
   const usageTotals = createUsageAccumulator();
   const sessionPromise: Promise<Session | undefined> = (
     context.store && conversationId
@@ -64,7 +77,7 @@ export async function onRequestPost(context: any) {
   );
 
   return createSSEResponse(
-    async function* () {
+    async function* (signal) {
       try {
         const combinedContext = extraContext ?? '';
         yield sseEvent({ type: 'thinking', content: '正在阅读你的问题…' });
@@ -222,8 +235,9 @@ export async function onRequestPost(context: any) {
 
         let usage: any = null;
         let streamEventCount = 0;
+        let sentAnswer = false;
         try {
-          const result = await run(agent, userInput, {
+          const result = await runner.run(agent, userInput, {
             stream: true,
             signal,
             session,
@@ -231,17 +245,25 @@ export async function onRequestPost(context: any) {
             sessionInputCallback: limitSessionHistory,
           });
 
-          for await (const event of result.toStream()) {
+          for await (const event of result) {
             if (signal?.aborted) break;
             streamEventCount += 1;
             const mapped = toSseEvent(event);
             if (mapped) {
+              if (mapped.type === 'ai_response' && typeof mapped.content === 'string' && mapped.content) {
+                sentAnswer = true;
+              }
               yield sseEvent(mapped);
             }
             usage = extractUsage(event) ?? usage;
           }
 
-          usage = extractUsage(result) ?? usage;
+          await result.completed;
+          if (!sentAnswer && !signal?.aborted && typeof result.finalOutput === 'string' && result.finalOutput.trim()) {
+            yield sseEvent({ type: 'ai_response', content: result.finalOutput });
+          }
+
+          usage = extractUsage(result.state) ?? extractUsage(result) ?? usage;
         } catch (error) {
           recordTraceError(runSpan, error);
           throw error;
@@ -273,7 +295,7 @@ export async function onRequestPost(context: any) {
         });
       }
     },
-    signal,
+    requestSignal,
   );
 }
 
@@ -1170,12 +1192,26 @@ function toSseEvent(event: unknown): Record<string, unknown> | null {
   const e = event as any;
 
   if (e.type === 'raw_model_stream_event') {
-    if (e.data?.type === 'output_text_delta') {
-      return { type: 'ai_response', content: e.data.delta as string };
+    if (e.data?.type === 'output_text_delta' && typeof e.data.delta === 'string' && e.data.delta) {
+      return { type: 'ai_response', content: e.data.delta };
+    }
+    if (e.data?.type === 'model') {
+      const chunk = e.data.event;
+      const delta = chunk?.choices?.[0]?.delta;
+      const reasoning = typeof delta?.reasoning === 'string'
+        ? delta.reasoning
+        : (typeof delta?.reasoning_content === 'string' ? delta.reasoning_content : '');
+      if (reasoning) {
+        return {
+          type: 'reasoning',
+          content: reasoning,
+          ...(typeof chunk?.id === 'string' && chunk.id ? { response_id: chunk.id } : {}),
+        };
+      }
     }
   }
 
-  if (e.type === 'run_item_stream_event' && e.name === 'tool_called') {
+  if (e.type === 'run_item_stream_event' && (e.name === 'tool_called' || e.item?.type === 'tool_call_item')) {
     const toolName = e.item?.name ?? e.item?.rawItem?.name;
     const args = e.item?.arguments ?? e.item?.rawItem?.arguments ?? e.item?.args ?? e.item?.rawItem?.args;
     if (toolName) {
@@ -1187,7 +1223,7 @@ function toSseEvent(event: unknown): Record<string, unknown> | null {
     }
   }
 
-  if (e.type === 'run_item_stream_event' && e.name === 'tool_output') {
+  if (e.type === 'run_item_stream_event' && (e.name === 'tool_output' || e.item?.type === 'tool_call_output_item')) {
     const name = e.item?.name ?? e.item?.rawItem?.name ?? 'tool';
     const output = e.item?.output ?? e.item?.rawItem?.output;
     // 诊断结果 JSON 需要完整传递，不能截断
@@ -1211,16 +1247,20 @@ function extractUsage(value: unknown): UsagePayload | null {
   const inputTokens = usage.input_tokens ?? usage.prompt_tokens ?? usage.inputTokens;
   const outputTokens = usage.output_tokens ?? usage.completion_tokens ?? usage.outputTokens;
   const totalTokens = usage.total_tokens ?? usage.totalTokens;
+  const outputDetails = Array.isArray(usage.outputTokensDetails) ? usage.outputTokensDetails[0] : usage.outputTokensDetails;
+  const inputDetails = Array.isArray(usage.inputTokensDetails) ? usage.inputTokensDetails[0] : usage.inputTokensDetails;
   const reasoningTokens =
     usage.reasoning_tokens ??
     usage.reasoningTokens ??
     usage.completion_tokens_details?.reasoning_tokens ??
-    usage.output_tokens_details?.reasoning_tokens;
+    usage.output_tokens_details?.reasoning_tokens ??
+    outputDetails?.reasoning_tokens;
   const cachedTokens =
     usage.cached_tokens ??
     usage.cachedTokens ??
     usage.prompt_tokens_details?.cached_tokens ??
-    usage.input_tokens_details?.cached_tokens;
+    usage.input_tokens_details?.cached_tokens ??
+    inputDetails?.cached_tokens;
 
   if (inputTokens === undefined && outputTokens === undefined && totalTokens === undefined) {
     return null;
