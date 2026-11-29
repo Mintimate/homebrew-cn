@@ -8,9 +8,9 @@
   },
   "dependencies": {
     "@edgeone/pages-blob": "latest",
-    "@openai/agents": "^0.11.8",
-    "openai": "^6.44.0",
-    "zod": "^4.4.3"
+    "@openai/agents": "^0.22.0",
+    "openai": "^7.65.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "tsx": "^4.21.0",
