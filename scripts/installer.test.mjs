@@ -73,7 +73,14 @@ preflight_check() { echo 'unexpected preflight' >&2; return 90; }
   return {
     root, home, prefix, env, put, mockBin,
     run(code, overrides = {}) {
-      return spawnSync(shell, ['-c', bootstrap + code], { cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', timeout: 10_000 });
+      return spawnSync(shell, ['-c', bootstrap + code], {
+        cwd: root,
+        env: { ...env, ...overrides },
+        // Bash can treat a socket-backed stdin as remote and read .bashrc before the test code.
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
     },
     contents: (path) => readFileSync(path, 'utf8'),
     calls: () => readFileSync(log, 'utf8'),
@@ -531,20 +538,30 @@ printf 'DETECTED_VERSION=<%s>\\n' "$HOMEBREW_DETECTED_VERSION"
     ok(spawnSync(shell, ['-n', profile], { env: f.env, encoding: 'utf8' }));
   });
 
-  test(`${label}: shellenv treats custom prefix paths as literal data and remains idempotent`, (t) => {
-    const f = fixture(t, shell);
-    const unusualPrefix = join(f.root, 'prefix $(touch injected)');
-    f.put(join(unusualPrefix, 'bin/brew'), '#!/bin/bash\nprintf "brew %s\\n" "$*" >> "$TEST_LOG"\n', true);
-    const profile = join(f.home, label === 'zsh' ? '.zshrc' : '.bash_profile');
-    const code = 'configure_shell_env arm64 "$TEST_UNUSUAL_PREFIX" macos';
-    ok(f.run(code, { TEST_UNUSUAL_PREFIX: unusualPrefix }));
-    const before = f.contents(profile);
-    ok(f.run(code, { TEST_UNUSUAL_PREFIX: unusualPrefix }));
-    assert.equal(f.contents(profile), before);
-    ok(f.run('source "$(get_shell_profile)"'));
-    assert.equal(existsSync(join(f.root, 'injected')), false);
-    assert.equal(f.calls(), 'brew shellenv\n');
-  });
+  const shellenvProfiles = label === 'bash'
+    ? [
+      { file: '.bash_profile', environment: { OSTYPE: 'darwin' } },
+      { file: '.bashrc', environment: { OSTYPE: 'linux-gnu' } },
+    ]
+    : [{ file: '.zshrc', environment: {} }];
+
+  for (const { file, environment } of shellenvProfiles) {
+    test(`${label}: shellenv treats custom prefix paths as literal data and remains idempotent (${file})`, (t) => {
+      const f = fixture(t, shell);
+      const unusualPrefix = join(f.root, 'prefix $(touch injected)');
+      f.put(join(unusualPrefix, 'bin/brew'), '#!/bin/bash\nprintf "brew %s\\n" "$*" >> "$TEST_LOG"\n', true);
+      const profile = join(f.home, file);
+      const overrides = { ...environment, TEST_UNUSUAL_PREFIX: unusualPrefix };
+      const code = 'configure_shell_env arm64 "$TEST_UNUSUAL_PREFIX"';
+      ok(f.run(code, overrides));
+      const before = f.contents(profile);
+      ok(f.run(code, overrides));
+      assert.equal(f.contents(profile), before);
+      ok(f.run('source "$(get_shell_profile)"', overrides));
+      assert.equal(existsSync(join(f.root, 'injected')), false);
+      assert.equal(f.calls(), 'brew shellenv\n');
+    });
+  }
 }
 
 test('zsh PATH is written to ZDOTDIR and preserves its other configuration', { skip: !existsSync('/bin/zsh') }, (t) => {
