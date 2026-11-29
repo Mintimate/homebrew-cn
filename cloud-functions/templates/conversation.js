@@ -55,14 +55,13 @@ export function getConversationClientLines() {
             if (typeof sessionTurnStats !== "undefined" && Array.isArray(sessionTurnStats)) sessionTurnStats.length = 0;
             if (typeof renderSessionMetricsBar === "function") renderSessionMetricsBar([]);
             resetThinking();resetGlobalToolPanel();renderGlobalToolPanel();
-            helpGuide.hidden = true;
             document.getElementById("chat-footer").hidden = false;
             document.getElementById("chat-empty").hidden = false;
-            document.getElementById("help-guide-resume").hidden = ![helpWarning, helpDesktop, helpTerminal].some(input => input.value.trim());
-            helpFeedback.textContent = "";
             setPackageQueryMode(false);
-            chatFeedback.textContent = "已开始新对话，之前的内容不会带入。未发送的文字、截图和报告已保留。";
-            updateHelpButtons();scrollToLatest(true);chatInput.focus();
+            if (typeof resetGuideTracking === "function") resetGuideTracking();
+            if (typeof setGuideMode === "function") setGuideMode(null);
+            chatFeedback.textContent = "已开始新对话，之前的内容不会带入。未发送的文字和截图已保留。";
+            scrollToLatest(true);chatInput.focus();
         }
         document.getElementById("chat-new-conversation").addEventListener("click", startNewConversation);
   `.split('\n');

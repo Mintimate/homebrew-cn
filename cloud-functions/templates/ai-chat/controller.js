@@ -67,11 +67,13 @@ ${getMetricsClientSource()}
         window.addEventListener("resize", resizeChatInput);
 
         function setPackageQueryMode(active) {
+            if (active && typeof setGuideMode === "function") setGuideMode(null);
             packageQueryMode = active;
-            document.getElementById("package-query-mode").hidden = !active;
-            chatInput.placeholder = active
-                ? "输入软件包或应用名，如 git、vscode…"
-                : "问问 Homebrew 安装、镜像配置，或直接粘贴终端报错日志…";
+            const pkgEl = document.getElementById("package-query-mode");
+            if (pkgEl) pkgEl.hidden = !active;
+            chatInput.placeholder = typeof getActivePlaceholder === "function"
+                ? getActivePlaceholder()
+                : (active ? "输入软件包或应用名，如 git、vscode…" : "问问 Homebrew 安装、镜像配置，或直接粘贴终端报错日志…");
             updateSendState();
         }
         document.getElementById("package-query-cancel").addEventListener("click", () => {
@@ -284,15 +286,14 @@ ${conversationCode}
             messagesContainer.appendChild(row);
             const bubble = row.querySelector(".agent-bubble");
 
-            // 自定义可折叠轨迹胶囊
+            // 紧凑可折叠轨迹胶囊（仅在工具调用或模型思考时展示）
             const traceRoot = document.createElement("div");
             traceRoot.className = "chat-trace";
             traceRoot.hidden = true;
             traceRoot.innerHTML =
                 '<button type="button" class="trace-toggle" aria-expanded="false">' +
                 '<span class="trace-indicator" aria-hidden="true"><span class="activity-dot"></span></span>' +
-                '<span class="trace-summary">正在分析问题…</span>' +
-                '<span class="progress-elapsed" aria-hidden="true">0.0s</span>' +
+                '<span class="trace-summary">处理过程</span>' +
                 TRACE_CHEVRON +
                 '</button>' +
                 '<div class="trace-panel" hidden>' +
@@ -304,7 +305,6 @@ ${conversationCode}
             const tracePanel = traceRoot.querySelector(".trace-panel");
             const traceIndicator = traceRoot.querySelector(".trace-indicator");
             const traceSummary = traceRoot.querySelector(".trace-summary");
-            const progressElapsed = traceRoot.querySelector(".progress-elapsed");
             const timelineEl = traceRoot.querySelector(".trace-timeline");
             const reasoningSection = traceRoot.querySelector(".model-reasoning");
             const reasoningContent = traceRoot.querySelector(".reasoning-content");
@@ -314,11 +314,11 @@ ${conversationCode}
             richStack.className = "tool-rich-stack";
             richStack.hidden = true;
 
-            // 首包前的轻盈连接动画
+            // 首包前的轻盈呼吸提示
             const connectingEl = document.createElement("div");
             connectingEl.className = "connecting-indicator";
             connectingEl.setAttribute("role", "status");
-            connectingEl.innerHTML = '<span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>正在连接 Agent…</span>';
+            connectingEl.innerHTML = '<span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>思考中…</span>';
 
             // 助手正文 Markdown 区
             const textContent = document.createElement("div");
@@ -356,7 +356,6 @@ ${conversationCode}
                 tracePanel,
                 traceIndicator,
                 traceSummary,
-                progressElapsed,
                 timelineEl,
                 richStack,
                 connectingEl,
@@ -392,14 +391,7 @@ ${conversationCode}
                 setTraceOpen(skeleton, !skeleton.traceOpen);
             });
 
-            skeleton.progressTimer = setInterval(() => updateProgressElapsed(skeleton), 500);
             return skeleton;
-        }
-
-        function updateProgressElapsed(skeleton) {
-            if (!skeleton || !skeleton.progressElapsed) return;
-            const elapsedSec = ((skeleton.finishedAt || Date.now()) - skeleton.startedAt) / 1000;
-            skeleton.progressElapsed.textContent = (elapsedSec < 10 ? elapsedSec.toFixed(1) : Math.round(elapsedSec)) + "s";
         }
 
         function ensureTraceVisible(skeleton, openByDefault) {
@@ -418,13 +410,12 @@ ${conversationCode}
                 const detailHtml = step.detail
                     ? '<span class="step-detail ' + escapeHtml(status) + '">' + escapeHtml(step.detail) + '</span>'
                     : "";
-                const timeHtml = step.time ? '<span class="tool-time">' + escapeHtml(step.time) + '</span>' : "";
                 const argsHtml = step.argsText
                     ? '<details class="tool-call-args"><summary>工具入参</summary><pre class="tool-call-args-code">' + escapeHtml(step.argsText) + '</pre></details>'
                     : "";
                 return '<li class="trace-step">' +
                     '<span class="step-dot ' + escapeHtml(status) + '" aria-hidden="true"></span>' +
-                    '<div class="trace-step-main"><span class="step-label">' + escapeHtml(step.label) + '</span>' + detailHtml + timeHtml + '</div>' +
+                    '<div class="trace-step-main"><span class="step-label">' + escapeHtml(step.label) + '</span>' + detailHtml + '</div>' +
                     argsHtml +
                 '</li>';
             }).join("");
@@ -436,9 +427,9 @@ ${conversationCode}
                 for (let i = skeleton.steps.length - 1; i >= 0; i--) {
                     if (skeleton.steps[i].status === "active") return skeleton.steps[i].label + "…";
                 }
-                if (skeleton.reasoningText) return "正在思考中…";
+                if (skeleton.reasoningText) return "正在思考…";
                 const last = skeleton.steps[skeleton.steps.length - 1];
-                return last ? last.label : "正在思考与整理…";
+                return last ? last.label : "处理中…";
             }
             if (stopped) return "已停止处理";
             if (failed) return "处理未完成";
@@ -452,8 +443,6 @@ ${conversationCode}
         }
 
         function finishProgress(skeleton, { stopped = false, failed = false, keepOpen = false } = {}) {
-            clearInterval(skeleton.progressTimer);
-            updateProgressElapsed(skeleton);
             if (skeleton.connectingEl) skeleton.connectingEl.hidden = true;
 
             for (let i = 0; i < skeleton.steps.length; i++) {
@@ -465,29 +454,33 @@ ${conversationCode}
             renderTraceTimeline(skeleton);
 
             const hasTraceContent = skeleton.steps.length > 0 || Boolean(skeleton.reasoningText);
-            if (hasTraceContent && skeleton.traceRoot) {
-                skeleton.traceRoot.hidden = false;
-                const hasErr = stopped || failed || skeleton.steps.some(s => s.status === "error" || s.status === "interrupted");
-                if (skeleton.traceIndicator) {
-                    skeleton.traceIndicator.innerHTML = hasErr ? TRACE_ICON_WARN : TRACE_ICON_OK;
-                }
-                const summary = computeTraceLabel(skeleton, { stopped, failed });
-                if (skeleton.traceSummary) skeleton.traceSummary.textContent = summary;
-                if (!skeleton.traceToggled) {
-                    setTraceOpen(skeleton, Boolean(keepOpen || failed));
+            if (skeleton.traceRoot) {
+                if (hasTraceContent) {
+                    skeleton.traceRoot.hidden = false;
+                    const hasErr = stopped || failed || skeleton.steps.some(s => s.status === "error" || s.status === "interrupted");
+                    if (skeleton.traceIndicator) {
+                        skeleton.traceIndicator.innerHTML = hasErr ? TRACE_ICON_WARN : TRACE_ICON_OK;
+                    }
+                    const summary = computeTraceLabel(skeleton, { stopped, failed });
+                    if (skeleton.traceSummary) skeleton.traceSummary.textContent = summary;
+                    if (!skeleton.traceToggled) {
+                        setTraceOpen(skeleton, Boolean(keepOpen || failed));
+                    }
+                } else {
+                    skeleton.traceRoot.hidden = true;
                 }
             }
 
             if (agentToolPanel) {
                 agentToolPanel.classList.remove("running");
-                agentToolPanel.textContent = stopped ? "已停止生成" : failed ? "上次请求未完成" : "就绪 · EdgeOne Makers Agent";
+                agentToolPanel.textContent = stopped ? "已停止生成" : failed ? "上次请求未完成" : "Homebrew 助手 · 流式对话";
             }
             skeleton.row.setAttribute("aria-busy", "false");
         }
 
         function renderGlobalToolPanel() {
             if (!agentToolPanel) return;
-            agentToolPanel.textContent = "就绪 · EdgeOne Makers Agent";
+            agentToolPanel.textContent = "Homebrew 助手 · 流式对话";
             agentToolPanel.classList.remove("running");
         }
 
@@ -496,25 +489,15 @@ ${conversationCode}
             agentToolPanel.classList.remove("running");
         }
 
-        function setStatus(text, skeleton) {
-            if (skeleton && text && skeleton.traceSummary) {
-                skeleton.traceSummary.textContent = text;
-            }
+        function setStatus(text) {
             if (!agentToolPanel) return;
-            agentToolPanel.textContent = text || (isGenerating ? "正在整理回复…" : "就绪 · EdgeOne Makers Agent");
+            agentToolPanel.textContent = text || (isGenerating ? "正在回复…" : "Homebrew 助手 · 流式对话");
             agentToolPanel.classList.toggle("running", isGenerating);
         }
 
         function resetThinking() {
             thinkingText = "";
             toolStepCounter = 0;
-        }
-
-        function formatEventClock() {
-            const now = new Date();
-            return String(now.getHours()).padStart(2, "0") + ":" +
-                String(now.getMinutes()).padStart(2, "0") + ":" +
-                String(now.getSeconds()).padStart(2, "0");
         }
 
         function formatToolArguments(rawArgs) {
@@ -530,9 +513,9 @@ ${conversationCode}
             if (!summary || summary === thinkingText) return;
             thinkingText = summary;
             ensureTraceVisible(skeleton, true);
-            skeleton.steps.push({ label: summary, status: "done", time: formatEventClock() });
+            skeleton.steps.push({ label: summary, status: "done" });
             renderTraceTimeline(skeleton);
-            if (skeleton.traceSummary) skeleton.traceSummary.textContent = summary.length < 48 ? summary : "正在处理问题…";
+            if (skeleton.traceSummary) skeleton.traceSummary.textContent = summary.length < 48 ? summary : "处理中…";
             scrollToLatest();
         }
 
@@ -548,8 +531,10 @@ ${conversationCode}
             skeleton.reasoningText += event.content;
             content.textContent = skeleton.reasoningText;
             skeleton.reasoningSection.hidden = false;
+            if (skeleton.tracePanel) skeleton.tracePanel.classList.add("has-reasoning");
             ensureTraceVisible(skeleton, true);
-            setStatus("正在思考中…", skeleton);
+            if (skeleton.traceSummary) skeleton.traceSummary.textContent = "正在思考…";
+            setStatus("正在思考…");
             content.scrollTop = follow ? content.scrollHeight : position;
             scrollToLatest();
         }
@@ -558,21 +543,22 @@ ${conversationCode}
             if (!skeleton) return null;
             toolStepCounter += 1;
             const formattedArgs = formatToolArguments(toolArgs);
-            const showArgs = toolName !== "intent_classify" && formattedArgs !== "{}";
+            const showArgs = formattedArgs !== "{}";
+            const label = toolLabel(toolName);
             const step = {
                 id: "tool-" + toolName.replace(/:/g, "-") + "-" + Date.now() + "-" + toolStepCounter,
                 name: toolName,
-                label: toolLabel(toolName),
+                label,
                 status: "active",
                 detail: "执行中…",
-                time: formatEventClock(),
                 argsText: showArgs ? formattedArgs : ""
             };
             skeleton.steps.push(step);
             activeToolCards.set(step.id, step);
             ensureTraceVisible(skeleton, true);
             renderTraceTimeline(skeleton);
-            setStatus("正在执行：" + toolLabel(toolName), skeleton);
+            if (skeleton.traceSummary) skeleton.traceSummary.textContent = label + "…";
+            setStatus("正在执行：" + label);
             scrollToLatest();
             return step.id;
         }
@@ -590,18 +576,21 @@ ${conversationCode}
             if (matched) {
                 matched.status = status;
                 matched.detail = resultText || (partial ? "执行中…" : "已完成");
-                matched.time = formatEventClock();
             } else {
                 skeleton.steps.push({
                     name: toolName,
                     label: toolLabel(toolName),
                     status,
-                    detail: resultText || (partial ? "执行中…" : "已完成"),
-                    time: formatEventClock()
+                    detail: resultText || (partial ? "执行中…" : "已完成")
                 });
             }
             ensureTraceVisible(skeleton, true);
             renderTraceTimeline(skeleton);
+            if (skeleton.traceSummary) {
+                skeleton.traceSummary.textContent = partial
+                    ? toolLabel(toolName) + "…"
+                    : computeTraceLabel(skeleton, { streaming: true, hasAnswer: false });
+            }
             scrollToLatest();
         }
 
@@ -617,10 +606,17 @@ ${getRichCardsClientSource()}
                 chatFeedback.textContent = "请先输入软件包或应用名称。";
                 return;
             }
-            const text = packageQueryMode && !overrideText
-                ? "查询软件包 " + rawText
-                : rawText || (imagesToSend.length ? "请根据我粘贴的截图判断 Homebrew/BrewUI 问题" : "");
+            const guided = !overrideText && rawText && typeof prepareGuidedSubmission === "function"
+                ? prepareGuidedSubmission(rawText)
+                : null;
+            const text = guided
+                ? guided.payload
+                : packageQueryMode && !overrideText
+                    ? "查询软件包 " + rawText
+                    : rawText || (imagesToSend.length ? "请根据我粘贴的截图判断 Homebrew/BrewUI 问题" : "");
             if (!text) return;
+            const displayText = guided ? rawText : text;
+            const displayTag = guided ? guided.displayTag : "";
 
             isGenerating = true;
             const request = {
@@ -635,11 +631,14 @@ ${getRichCardsClientSource()}
             document.querySelectorAll(".flag-btn,.retry-btn,[data-run-mirror]").forEach(btn => { btn.disabled = true; });
             const empty = document.getElementById("chat-empty");
             if (empty) empty.hidden = true;
-            chatFeedback.textContent = "";
+            chatFeedback.textContent = guided && guided.feedback ? guided.feedback : "";
 
             if (!overrideText) {
                 chatInput.value = "";
                 setPackageQueryMode(false);
+                if (guided && typeof setGuideMode === "function") {
+                    setGuideMode(guided.nextMode, guided.nextSource);
+                }
                 resizeChatInput();
             }
             if (!retryImages) pendingImages = [];
@@ -648,10 +647,13 @@ ${getRichCardsClientSource()}
             // Append user bubble
             const userMsgDiv = document.createElement("div");
             userMsgDiv.className = "message user";
+            const modeTagHtml = displayTag
+                ? '<span class="user-mode-tag">' + escapeHtml(displayTag) + '</span>'
+                : "";
             const attachmentHtml = imagesToSend.length
                 ? '<div class="message-attachments">' + imagesToSend.map(() => "<span>粘贴的截图</span>").join("") + '</div>'
                 : "";
-            userMsgDiv.innerHTML = escapeHtml(text) + attachmentHtml;
+            userMsgDiv.innerHTML = '<div class="user-bubble">' + modeTagHtml + escapeHtml(displayText) + attachmentHtml + '</div>';
             messagesContainer.appendChild(userMsgDiv);
             scrollToLatest(true);
 
@@ -679,11 +681,11 @@ ${getRichCardsClientSource()}
             let lastEventTime = Date.now();
             let requestTimeout = null;
 
-            setStatus("正在连接 Agent…", skeleton);
+            setStatus("正在回复…");
             requestTimeout = setInterval(function() {
                 const idleMs = Date.now() - lastEventTime;
-                if (idleMs > 12000) setStatus("仍在等待服务响应…", skeleton);
-                if (idleMs > 30000) {
+                if (idleMs > 12000) setStatus("仍在等待响应…");
+                if (idleMs > 45000) {
                     request.timedOut = true;
                     request.controller.abort();
                 }
@@ -705,8 +707,6 @@ ${getRichCardsClientSource()}
                     signal: request.controller.signal
                 });
 
-                setStatus("服务已连接，等待回复…", skeleton);
-
                 const streamResult = await readAgentStream(
                     response,
                     request.controller.signal,
@@ -720,13 +720,10 @@ ${getRichCardsClientSource()}
 
                         if (event.type === "thinking" || event.type === "thinking_summary") {
                             if (event.content === null || event.content === undefined) return;
-                            let rawThinkingContent = String(event.content);
-                            if (/意图识别|intent_classify/.test(rawThinkingContent)) rawThinkingContent = "正在阅读你的问题…";
-                            const contentTrimmed = rawThinkingContent.trim();
-                            if (contentTrimmed) {
-                                setStatus(contentTrimmed.length < 48 ? contentTrimmed : "正在处理问题…", skeleton);
-                                handleThinkingEvent(skeleton, contentTrimmed);
-                            }
+                            const rawThinkingContent = String(event.content).trim();
+                            if (!rawThinkingContent || /意图识别|intent_classify/.test(rawThinkingContent)) return;
+                            setStatus(rawThinkingContent.length < 48 ? rawThinkingContent : "处理中…");
+                            handleThinkingEvent(skeleton, rawThinkingContent);
                             currentToolName = "";
                             return;
                         }
@@ -755,7 +752,7 @@ ${getRichCardsClientSource()}
                                 renderRichToolContent(skeleton, resultName, event.content, event.partial);
                             }
                             if (!event.partial) {
-                                setStatus("正在整理结果…", skeleton);
+                                setStatus("正在整理回复…");
                                 currentToolName = "";
                             }
                             return;
@@ -764,17 +761,21 @@ ${getRichCardsClientSource()}
                         if (event.type === "ai_response") {
                             if (hasStreamError) return;
                             if (skeleton.connectingEl) skeleton.connectingEl.hidden = true;
-                            if (!responseText.trim() && !skeleton.traceToggled) {
-                                setTraceOpen(skeleton, false);
-                            }
                             const delta = typeof event.content === "string" ? event.content : "";
                             if (delta) {
+                                const wasEmpty = !responseText;
                                 const now = nowMs();
                                 if (skeleton.metrics.firstTokenAt === null) skeleton.metrics.firstTokenAt = now;
                                 skeleton.metrics.lastTokenAt = now;
                                 skeleton.metrics.chunks += 1;
                                 responseText += delta;
-                                setStatus("正在生成回答…", skeleton);
+                                if (wasEmpty) {
+                                    if (!skeleton.traceToggled) setTraceOpen(skeleton, false);
+                                    if (skeleton.traceRoot && !skeleton.traceRoot.hidden && skeleton.traceSummary) {
+                                        skeleton.traceSummary.textContent = computeTraceLabel(skeleton, { streaming: true, hasAnswer: true });
+                                    }
+                                    setStatus("正在回复…");
+                                }
                                 presenter.append(delta);
                             }
                             return;
@@ -809,12 +810,11 @@ ${getRichCardsClientSource()}
                             skeleton.steps.push({
                                 label: "请求失败",
                                 status: "error",
-                                detail: streamErrorMessage,
-                                time: formatEventClock()
+                                detail: streamErrorMessage
                             });
                             ensureTraceVisible(skeleton, true);
                             renderTraceTimeline(skeleton);
-                            setStatus(null, skeleton);
+                            setStatus(null);
                         }
                     },
                     function() {
@@ -825,7 +825,7 @@ ${getRichCardsClientSource()}
                 streamFinished = Boolean(streamResult && streamResult.finished);
             } catch (err) {
                 if (requestTimeout) { clearInterval(requestTimeout); requestTimeout = null; }
-                setStatus(null, skeleton);
+                setStatus(null);
                 if (!request.stopped) {
                     presenter.cancel();
                     hasStreamError = true;
@@ -837,7 +837,6 @@ ${getRichCardsClientSource()}
                 if (requestTimeout) { clearInterval(requestTimeout); requestTimeout = null; }
                 skeleton.finishedAt = Date.now();
                 skeleton.metrics.finishedAt = nowMs();
-                clearInterval(skeleton.progressTimer);
                 if (skeleton.connectingEl) skeleton.connectingEl.hidden = true;
 
                 if (hasStreamError) {
@@ -932,8 +931,8 @@ ${getRichCardsClientSource()}
 
                 const exportStyle = document.createElement("style");
                 exportStyle.textContent = isLight
-                    ? ".share-export-light,.share-export-light *{opacity:1!important;text-shadow:none!important}.share-export-light .message.user{background:#fff0e8!important;border-color:#f0cbb8!important;color:#302d29!important}.share-export-light .agent-text-content,.share-export-light .tool-rich-card,.share-export-light .trace-panel{color:#302d29!important}.share-export-light .tool-rich-card{background:#ffffff!important;border-color:#e5ddd2!important}.share-export-light .code-snippet,.share-export-light .tool-command-box{background:#f2f4f5!important;border-color:#dce0e4!important}.share-export-light .message-metrics{color:#6b645c!important;border-top-color:#e5ddd2!important}"
-                    : ".share-export-dark,.share-export-dark *{opacity:1!important;text-shadow:none!important}.share-export-dark .message.user{background:#35271f!important;border-color:#5a3c2c!important;color:#f3eee7!important}.share-export-dark .agent-text-content,.share-export-dark .tool-rich-card,.share-export-dark .trace-panel{color:#f3eee7!important}.share-export-dark .tool-rich-card{background:#211e1b!important;border-color:#433c35!important}";
+                    ? ".share-export-light,.share-export-light *{opacity:1!important;text-shadow:none!important}.share-export-light .user-bubble{background:#fff0e8!important;border-color:#f0cbb8!important;color:#302d29!important}.share-export-light .agent-text-content,.share-export-light .tool-rich-card,.share-export-light .trace-panel{color:#302d29!important}.share-export-light .tool-rich-card{background:#ffffff!important;border-color:#e5ddd2!important}.share-export-light .code-snippet,.share-export-light .tool-command-box{background:#f2f4f5!important;border-color:#dce0e4!important}.share-export-light .message-metrics{color:#6b645c!important;border-top-color:#e5ddd2!important}"
+                    : ".share-export-dark,.share-export-dark *{opacity:1!important;text-shadow:none!important}.share-export-dark .user-bubble{background:#35271f!important;border-color:#5a3c2c!important;color:#f3eee7!important}.share-export-dark .agent-text-content,.share-export-dark .tool-rich-card,.share-export-dark .trace-panel{color:#f3eee7!important}.share-export-dark .tool-rich-card{background:#211e1b!important;border-color:#433c35!important}";
                 shareWrapper.appendChild(exportStyle);
 
                 const terminalCard = document.createElement("div");
@@ -958,7 +957,7 @@ ${getRichCardsClientSource()}
                 const messagesClone = messagesContainer.cloneNode(true);
                 messagesClone.removeAttribute("id");
                 messagesClone.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
-                messagesClone.querySelectorAll(".chat-empty,.help-guide,.answer-followups,.retry-btn,.code-copy-btn,.tool-copy-btn,.connecting-indicator").forEach(el => el.remove());
+                messagesClone.querySelectorAll(".chat-empty,.guide-message-row,.answer-followups,.retry-btn,.code-copy-btn,.tool-copy-btn,.connecting-indicator").forEach(el => el.remove());
                 messagesClone.querySelectorAll(".chat-trace:not(.is-open)").forEach(el => el.remove());
                 messagesClone.querySelectorAll("pre,pre code,.reasoning-content,.tool-call-output,.tool-raw-output").forEach(el => {
                     el.style.maxHeight = "none";

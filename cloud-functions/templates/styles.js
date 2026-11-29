@@ -279,9 +279,6 @@ ${getAiChatStyles()}
       .video-cover { width: 100%; }
       .video-play { width: 32px; height: 32px; right: 10px; bottom: 10px; }
       .support-details { grid-column: 1 / -1; margin-top: 8px; }
-      .chat-messages > .message, .chat-messages > .agent-message-row { max-width: 1100px; }
-      .chat-messages > .agent-message-row { margin-right: auto; }
-      .chat-messages > .message.user { max-width: min(85%, 960px); }
     }
     @media (max-width: 1000px) {
       .feature-highlights ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }

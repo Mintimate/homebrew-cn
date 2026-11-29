@@ -27,7 +27,10 @@ function createPage({ host = 'localhost:8080', userAgent = 'Macintosh', dark = f
     const id = selector.match(/#([\w-]+)/)?.[1];
     if (id && element.id !== id) return false;
     for (const [, name, value] of selector.matchAll(/\[([\w-]+)(?:=["']?([^\]"']+)["']?)?\]/g)) {
-      if (!Object.hasOwn(element.attributes, name) || (value !== undefined && element.attributes[name] !== value)) return false;
+      const dataKey = name.startsWith('data-') ? name.slice(5).replace(/-([a-z])/g, (_, char) => char.toUpperCase()) : null;
+      const hasAttr = Object.hasOwn(element.attributes, name) || (dataKey !== null && Object.hasOwn(element.dataset, dataKey));
+      const actual = Object.hasOwn(element.attributes, name) ? element.attributes[name] : (dataKey !== null ? element.dataset[dataKey] : undefined);
+      if (!hasAttr || (value !== undefined && actual !== value)) return false;
     }
     return true;
   }
@@ -46,6 +49,8 @@ function createPage({ host = 'localhost:8080', userAgent = 'Macintosh', dark = f
       style: {}, textContent: '', innerHTML: '', value: '', scrollTop: 0, scrollHeight: 100, clientHeight: 100,
       tabIndex: Number(attributes.tabindex ?? (['button', 'textarea', 'a'].includes(tag) ? 0 : -1)),
       get id() { return this.attributes.id; },
+      get className() { return [...classes].filter(Boolean).join(' '); },
+      set className(value) { classes.clear(); for (const token of String(value || '').split(/\s+/)) if (token) classes.add(token); },
       getAttribute(name) { return this.attributes[name] ?? null; },
       setAttribute(name, value) { this.attributes[name] = String(value); },
       removeAttribute(name) { delete this.attributes[name]; },
@@ -60,6 +65,11 @@ function createPage({ host = 'localhost:8080', userAgent = 'Macintosh', dark = f
       querySelector(selector) { return select(selector, this)[0] || null; },
       appendChild(child) { this.children.push(child); child.parent = this; },
       append(...children) { children.forEach(child => this.appendChild(child)); },
+      remove() {
+        if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this);
+        const idx = elements.indexOf(this);
+        if (idx >= 0) elements.splice(idx, 1);
+      },
     };
     elements.push(element);
     return element;
@@ -136,161 +146,100 @@ test('task selection survives an operating system switch and remains mutually ex
   for (const panel of panels) assert.equal(panel.hidden, panel.dataset.onboardingPanel !== 'install');
 });
 
-test('Linux auto-selection uses terminal self-check instructions; desktop help opens a local guide', () => {
-  const { context, byId, queries } = createPage({ userAgent: 'Linux x86_64' });
+test('Linux auto-selection uses terminal doctor instructions and desktop help opens an inline chat guide without hiding the composer', () => {
+  const { context, byId, elements, queries } = createPage({ userAgent: 'Linux x86_64' });
   assert.equal(byId('os-linux').hidden, false);
   context.openTroubleshootingGuide('doctor');
-  assert.equal(byId('help-doctor-terminal').hidden, false);
-  assert.equal(byId('help-doctor-desktop').hidden, true);
+  assert.equal(byId('chat-footer').hidden, false, 'composer stays visible');
+  assert.equal(byId('guide-composer-mode').hidden, false);
+  const terminalPane = elements.find(el => el.dataset.guidePane === 'terminal');
+  const desktopPane = elements.find(el => el.dataset.guidePane === 'desktop');
+  assert.equal(terminalPane.hidden, false);
+  assert.equal(desktopPane.hidden, true);
   context.openDesktopHelp();
   assert.equal(byId('panel-install').hidden, true);
   assert.equal(byId('panel-ai-chat').hidden, false);
+  assert.equal(byId('chat-footer').hidden, false);
   assert.equal(queries.length, 0);
-  assert.equal(byId('help-config-first').hidden, false);
-  assert.equal(byId('help-config-second').hidden, true);
+  assert.equal(byId('guide-mode-label').textContent, '配置对照');
+  assert.ok(elements.some(el => el.dataset.configStep === 'desktop'));
+  assert.ok(elements.some(el => el.dataset.configStep === 'terminal'));
 });
 
-test('problem cards explain outcomes and open instructions without sending a chat request', () => {
+test('problem cards open conversational inline guides, focus the composer, and send zero API requests on click', () => {
   const { byId, elements, queries, network, document } = createPage();
   for (const task of ['doctor', 'desktop']) {
     elements.find(element => element.dataset.quickAction === task).click();
-    assert.equal(byId('help-guide').hidden, false);
-    assert.equal(byId('chat-footer').hidden, true);
-    assert.equal(document.activeElement, byId('help-guide-title'));
-    assert.ok(byId('help-guide-purpose').textContent.length > 15);
+    assert.equal(byId('chat-empty').hidden, true);
+    assert.equal(byId('chat-footer').hidden, false, 'composer must stay visible for smooth inline flow');
+    assert.equal(byId('guide-composer-mode').hidden, false);
+    assert.equal(document.activeElement, byId('chat-input'));
+    const intro = elements.find(el => el.classList.contains('guide-intro'));
+    assert.ok(intro && intro.textContent.length > 15);
   }
   assert.equal(queries.length, 0);
   assert.deepEqual(network.map(request => request.url), ['/api/stats']);
   assert.match(html, /这些警告需要处理吗/);
-  assert.match(html, /先检查下载设置，再判断从哪里排查/);
+  assert.match(html, /对照 BrewUI 桌面版与终端的镜像配置/);
 });
 
-test('warning guidance preserves text across source changes and sends only on explicit submit', () => {
+test('doctor inline guide defaults to terminal, switches sources seamlessly, sets evidence boundary, and exits cleanly via composer chip', () => {
   const { context, byId, elements, queries } = createPage();
   context.openTroubleshootingGuide('doctor');
-  assert.equal(byId('help-doctor-submit').disabled, true);
-  byId('help-warning-text').value = 'Warning: Some installed kegs have no formulae!\n  old-tool';
-  byId('help-warning-text').dispatch('input');
-  elements.find(element => element.dataset.helpSource === 'terminal').click();
-  assert.equal(byId('help-doctor-terminal').hidden, false);
+  const intro = elements.find(el => el.classList.contains('guide-intro'));
+  assert.match(intro.textContent, /不等于 Homebrew 不能安装软件/);
+  assert.match(intro.textContent, /影响范围.*能否继续安装.*现在是否需要处理/);
+  assert.match(intro.textContent, /没有报告时不会盲目下结论/);
+
+  assert.equal(elements.find(el => el.dataset.guidePane === 'terminal').hidden, false, 'terminal is selected by default');
+  assert.equal(elements.find(el => el.dataset.guidePane === 'desktop').hidden, true);
+  assert.match(byId('chat-input').placeholder, /终端运行 brew doctor/);
+
+  elements.find(element => element.dataset.helpSource === 'desktop').click();
+  assert.equal(elements.find(el => el.dataset.guidePane === 'desktop').hidden, false);
+  assert.equal(elements.find(el => el.dataset.guidePane === 'terminal').hidden, true);
+  assert.match(byId('chat-input').placeholder, /BrewUI 桌面版/);
   assert.equal(queries.length, 0);
-  byId('help-doctor-submit').click();
-  assert.equal(queries.length, 1);
-  assert.match(queries[0], /报告来自终端/);
-  assert.match(queries[0], /old-tool/);
-  assert.equal(byId('help-guide').hidden, true);
-  assert.equal(byId('chat-footer').hidden, false);
+
+  byId('guide-mode-cancel').click();
+  assert.equal(byId('guide-composer-mode').hidden, true);
 });
 
-test('warning introduction sets an evidence boundary and submission asks for the installation impact first', () => {
-  const {context, byId, queries} = createPage();
-  context.openTroubleshootingGuide('doctor');
-  assert.match(byId('help-guide-purpose').textContent, /不等于 Homebrew 不能安装软件/);
-  assert.match(byId('help-guide-purpose').textContent, /影响范围.*能否继续安装软件.*现在是否需要处理/);
-  assert.match(byId('help-guide-purpose').textContent, /没有报告时还不能下结论/);
-  assert.equal(queries.length, 0);
-  byId('help-warning-text').value = 'Warning: Some installed formulae are deprecated';
-  byId('help-warning-text').dispatch('input');
-  byId('help-doctor-submit').click();
-  assert.match(queries[0], /请先直接说明：影响范围是什么，是否影响 Homebrew 安装软件，现在是否需要处理/);
-});
-
-test('new conversation preserves guide controls and all unsent fields without sending anything', () => {
-  const {context, byId, queries, network} = createPage();
+test('new conversation clears inline guides and mode pills while preserving unsent text and screenshots', () => {
+  const { context, byId, elements, queries, network } = createPage();
   context.openTroubleshootingGuide('doctor');
   byId('chat-input').value = '稍后提问';
-  byId('help-warning-text').value = 'Warning: saved report';
-  byId('help-desktop-text').value = 'desktop report';
-  byId('help-terminal-text').value = 'terminal report';
-  byId('chat-input').dispatch('paste', {clipboardData:{items:[{kind:'file',type:'image/png',getAsFile:()=>({name:'draft.png',size:12,type:'image/png'})}]}});
+  byId('chat-input').dispatch('paste', { clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => ({ name: 'draft.png', size: 12, type: 'image/png' }) }] } });
   byId('chat-new-conversation').click();
   assert.equal(byId('chat-input').value, '稍后提问');
   assert.match(byId('chat-attachments').innerHTML, /attachment-chip/);
-  assert.equal(byId('help-warning-text').value, 'Warning: saved report');
-  assert.equal(byId('help-desktop-text').value, 'desktop report');
-  assert.equal(byId('help-terminal-text').value, 'terminal report');
-  assert.equal(byId('help-guide').hidden, true);
-  assert.equal(byId('help-guide-resume').hidden, false);
+  assert.equal(byId('guide-composer-mode').hidden, true);
+  assert.equal(elements.some(el => el.classList.contains('guide-message-row')), false);
   assert.equal(byId('chat-empty').hidden, false);
+  assert.equal(byId('chat-footer').hidden, false);
   assert.match(byId('chat-feedback').textContent, /新对话.*已保留/);
-  byId('help-guide-resume').click();
-  assert.equal(byId('help-guide').hidden, false);
-  assert.equal(byId('help-doctor-submit').disabled, false);
   assert.equal(queries.length, 0);
-  byId('help-doctor-submit').click();
-  assert.match(queries[0], /Warning: saved report/);
   assert.deepEqual(network.map(request => request.url), ['/api/stats']);
 });
 
-test('configuration guidance collects one report at a time and labels sources automatically', () => {
-  const { context, byId, queries, document } = createPage();
+test('desktop inline guide defaults to terminal, lets users click either card to switch, and syncs composer labels', () => {
+  const { context, byId, elements, document } = createPage();
   context.openDesktopHelp();
-  assert.equal(byId('help-config-next').disabled, true);
-  assert.equal(byId('help-terminal-text').getClientRects().length, 0);
-  byId('help-desktop-text').value = 'HOMEBREW_API_DOMAIN: https://app.example/api';
-  byId('help-desktop-text').dispatch('input');
-  byId('help-config-next').click();
-  assert.equal(byId('help-desktop-text').getClientRects().length, 0);
-  assert.equal(byId('help-config-second').hidden, false);
-  assert.equal(byId('help-config-submit').disabled, true);
-  assert.equal(document.activeElement, byId('help-terminal-text'));
-  byId('help-terminal-text').value = 'HOMEBREW_API_DOMAIN: https://terminal.example/api';
-  byId('help-terminal-text').dispatch('input');
-  byId('help-config-back').click();
-  assert.match(byId('help-desktop-text').value, /app.example/);
-  byId('help-config-next').click();
-  assert.match(byId('help-terminal-text').value, /terminal.example/);
-  assert.equal(queries.length, 0);
-  byId('help-config-submit').click();
-  assert.equal(queries.length, 1);
-  assert.match(queries[0], /\[desktop\]\nHOMEBREW_API_DOMAIN: https:\/\/app.example/);
-  assert.match(queries[0], /\[terminal\]\nHOMEBREW_API_DOMAIN: https:\/\/terminal.example/);
-});
+  const terminalStep = elements.find(el => el.dataset.configStep === 'terminal');
+  const desktopStep = elements.find(el => el.dataset.configStep === 'desktop');
+  assert.equal(terminalStep.classList.contains('is-active'), true, 'terminal config is active by default');
+  assert.equal(desktopStep.classList.contains('is-active'), false);
+  assert.equal(terminalStep.querySelector('[data-pick-config]').textContent, '✓ 当前粘贴目标');
+  assert.equal(desktopStep.querySelector('[data-pick-config]').textContent, '点此切换');
+  assert.match(byId('chat-input').placeholder, /brew config/);
 
-test('leaving a guide preserves an existing question and does not send it', () => {
-  const { context, byId, queries } = createPage();
-  byId('chat-input').value = '已经写好的问题';
-  context.openDesktopHelp();
-  byId('help-guide-stuck').click();
-  assert.equal(byId('chat-input').value, '已经写好的问题');
-  assert.equal(byId('chat-footer').hidden, false);
-  assert.equal(queries.length, 0);
-  byId('chat-input').value = '';
-  context.openTroubleshootingGuide('doctor');
-  byId('help-guide-stuck').click();
-  assert.match(byId('chat-input').value, /请一步一步教我/);
-  assert.equal(queries.length, 0);
-});
-
-test('asking for help at step two retains the first report and offers a visible way back', () => {
-  const { context, byId, queries } = createPage();
-  context.openDesktopHelp();
-  byId('help-desktop-text').value = 'HOMEBREW_PREFIX: /opt/homebrew';
-  byId('help-desktop-text').dispatch('input');
-  byId('help-config-next').click();
-  byId('help-guide-stuck').click();
-  assert.match(byId('chat-input').value, /\[desktop\]\nHOMEBREW_PREFIX: \/opt\/homebrew/);
-  assert.equal(queries.length, 0);
-  assert.equal(byId('help-guide-resume').hidden, false);
-  byId('help-guide-resume').click();
-  assert.equal(byId('help-config-second').hidden, false);
-  assert.equal(byId('help-desktop-text').value, 'HOMEBREW_PREFIX: /opt/homebrew');
-});
-
-test('report submission excludes unrelated composer attachments and retains the unsent draft', () => {
-  const { context, byId } = createPage();
-  byId('chat-input').value = '另一个问题的草稿';
-  byId('chat-input').dispatch('paste', { clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => ({ name: 'draft.png', size: 12, type: 'image/png' }) }] } });
-  const submissions = [];
-  context.sendQuickAction = (text, images) => submissions.push({ text, images });
-  context.openTroubleshootingGuide('doctor');
-  byId('help-warning-text').value = 'Your system is ready to brew.';
-  byId('help-warning-text').dispatch('input');
-  byId('help-doctor-submit').click();
-  assert.equal(submissions.length, 1);
-  assert.equal(submissions[0].images.length, 0);
-  assert.equal(byId('chat-input').value, '另一个问题的草稿');
-  assert.match(byId('chat-attachments').innerHTML, /attachment-chip/);
+  desktopStep.click();
+  assert.equal(terminalStep.classList.contains('is-active'), false);
+  assert.equal(desktopStep.classList.contains('is-active'), true);
+  assert.equal(desktopStep.querySelector('[data-pick-config]').textContent, '✓ 当前粘贴目标');
+  assert.equal(terminalStep.querySelector('[data-pick-config]').textContent, '点此切换');
+  assert.match(byId('chat-input').placeholder, /桌面版/);
+  assert.equal(document.activeElement, byId('chat-input'));
 });
 
 test('guide command copy reports success and failure without starting analysis', async () => {
@@ -300,7 +249,7 @@ test('guide command copy reports success and failure without starting analysis',
     const button = elements.find(element => element.dataset.helpCopy === 'config');
     await button.listeners.get('click')[0]();
     assert.deepEqual(copied, clipboardFails ? [] : ['brew config']);
-    assert.match(byId('help-guide-feedback').textContent, clipboardFails ? /复制失败/ : /命令已复制/);
+    assert.match(byId('chat-feedback').textContent, clipboardFails ? /复制失败/ : /已复制/);
     assert.equal(queries.length, 0);
   }
 });
