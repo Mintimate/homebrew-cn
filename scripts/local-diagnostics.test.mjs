@@ -172,14 +172,15 @@ test('Doctor and comparison evidence restricts allowed tools away from cloud mir
   for (const report of [doctor, comparison, 'Your system is ready to brew.']) {
     assert.ok(hasHomebrewDiagnosticReport(report));
     const allowed = hooks.getAllowedTools('请解释这份报告', report);
-    assert.deepEqual(allowed, ['analyze', 'fix', 'formula_check']);
+    assert.deepEqual(allowed, ['analyze', 'fix']);
     assert.equal(allowed.includes('mirror_probe_deep'), false);
   }
-  assert.ok(hooks.getAllowedTools('请在线检测镜像', doctor).includes('mirror_probe_deep'));
+  assert.deepEqual(hooks.getAllowedTools('请在线检测镜像', doctor), ['mirror_probe_deep']);
+  assert.deepEqual(hooks.getAllowedTools('brew info wget', doctor), ['formula_check']);
 });
 
 test('no-report Doctor requests keep mirror probing disabled and supply triage guidance in the skill prompt', () => {
-  assert.deepEqual(hooks.getAllowedTools('Doctor 中文解读，需要提供什么报告？'), ['formula_check']);
+  assert.deepEqual(hooks.getAllowedTools('Doctor 中文解读，需要提供什么报告？'), []);
   const prompt = buildSystemPrompt('Doctor 中文解读');
   assert.match(prompt, /Doctor Report Triage/);
   assert.match(prompt, /Terminal And BrewUI Configuration Comparison/);
@@ -244,7 +245,7 @@ test('HTTP endpoint streams analyze results without touching sandbox and redacts
       },
       store: { openaiSession: () => ({ getItems: async () => [], addItems: async items => saved.push(...items) }) },
       tracer: { setAttributes: values => attributes.push(values) },
-      sandbox: { runCode: () => { throw new Error('Local report must not invoke the cloud sandbox'); } },
+      get sandbox() { throw new Error('Local report must not access the cloud sandbox'); },
     });
     const body = await response.text();
     assert.equal(requests.length, 2);

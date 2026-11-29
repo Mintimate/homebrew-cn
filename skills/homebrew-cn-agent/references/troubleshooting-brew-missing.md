@@ -2,6 +2,8 @@
 
 Use this flow when the user reports `command not found: brew`, `brew: command not found`, PATH issues, or follows up with diagnostic output.
 
+For a symptom or a single missing-command line, answer directly. Explain that the shell cannot find `brew` and that the installation state still needs to be checked. If the operating system is unknown, ask for it or give one read-only check. When the user provides detailed output or settings, analyze that evidence without claiming to inspect their computer.
+
 ## Apple Silicon
 
 Apple Silicon macOS installs Homebrew under `/opt/homebrew`, not `/usr/local`.

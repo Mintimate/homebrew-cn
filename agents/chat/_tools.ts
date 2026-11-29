@@ -21,12 +21,13 @@ export interface ToolOptions {
   env: ToolEnv;
   signal?: AbortSignal;
   sandbox?: MakersSandbox;
+  getMirrorSandbox?: () => MakersSandbox | undefined;
   allowedTools?: HomebrewToolName[];
   onMirrorProgress?: (report: MirrorDiagnosticResult[]) => void | Promise<void>;
   previousReport?: string;
 }
 
-export type HomebrewToolName = 'diagnose' | 'mirror_probe_deep' | 'analyze' | 'fix' | 'formula_check';
+export type HomebrewToolName = 'mirror_probe_deep' | 'analyze' | 'fix' | 'formula_check';
 
 interface MirrorDiagnosticResult {
   name: string;
@@ -744,7 +745,6 @@ function analyzeDoctor(text: string): { issues: AnalyzeIssue[]; doctor: NonNulla
 // actual supplied evidence; conversational interpretation belongs to the model.
 export function hasLocalEnvironmentEvidence(text: string): boolean {
   return hasHomebrewDiagnosticReport(text)
-    || /(?:command not found: brew|brew: command not found|brew:\s*not found)/i.test(text)
     || /^\s*(?:export\s+)?(?:PATH|HOMEBREW_[A-Z_]+|https?_proxy|all_proxy)\s*[:=]/mi.test(text)
     || /^\s*(?:fatal:|Error:|Warning:|url\..*insteadof\s)/mi.test(text);
 }
@@ -1355,54 +1355,29 @@ print(json.dumps({
 }
 
 export function createHomebrewTools(options: ToolOptions) {
-  const allowed = new Set<HomebrewToolName>(options.allowedTools ?? ['diagnose', 'mirror_probe_deep', 'analyze', 'fix', 'formula_check']);
+  const allowed = new Set<HomebrewToolName>(options.allowedTools ?? ['mirror_probe_deep', 'analyze', 'fix', 'formula_check']);
+  const requestOptions = { env: options.env, signal: options.signal };
   const tools = [
-    tool({
-      name: 'diagnose',
-      description:
-        'Query and diagnose a Chinese domestic Homebrew mirror in real-time using the EdgeOne server-side sandbox. Measures latency, SSL trust, and calculates git commit synchronization delay against the official Homebrew repository. Use this whenever the user complains about slow speeds, connection timeouts, or asks which mirror is best today.',
-      parameters: z.object({
-        mirror_name: z.string().optional().describe('The name of the mirror to check. If omitted, all mirrors will be checked in parallel. Example: "USTC (中科大)"'),
-        mirror_url: z.string().optional().describe('The git URL of the mirror. Required if mirror_name is provided. Example: "https://mirrors.ustc.edu.cn/brew.git"'),
-      }),
-      async execute({ mirror_name, mirror_url }) {
-        const targets: Record<string, string> = mirror_name && mirror_url
-          ? { [mirror_name]: mirror_url }
-          : HOMEBREW_MIRROR_TARGETS;
-
-        try {
-          const diagnostics = await diagnoseHomebrewMirrors({ ...options, targets });
-          return JSON.stringify(diagnostics, null, 2);
-        } catch (err) {
-          return JSON.stringify({
-            error: `Failed to run diagnostics: ${(err as Error).message}`,
-          }, null, 2);
-        }
-      }
-    }),
-
     tool({
       name: 'mirror_probe_deep',
       description:
-        'Run a deeper Homebrew mirror probe from the EdgeOne sandbox, including DNS resolution, TCP connect, TLS handshake, HTTP git info/refs, and git ls-remote when available. Use for real network diagnostics of Homebrew mirrors.',
-      parameters: z.object({
-        mirror_name: z.string().nullable().optional().describe('The mirror name to check. Pass null or omit to check all mirrors in parallel.'),
-        mirror_url: z.string().nullable().optional().describe('The git URL of the mirror. Required only when mirror_name is provided.'),
-      }),
-      async execute({ mirror_name, mirror_url }) {
-        const targets: Record<string, string> = mirror_name && mirror_url
-          ? { [mirror_name]: mirror_url }
-          : HOMEBREW_MIRROR_TARGETS;
+        'Check the built-in Homebrew mirrors and official upstream in parallel. Use the EdgeOne sandbox for DNS, TCP, TLS and Git checks when available.',
+      parameters: z.object({}),
+      async execute() {
+        if (requestOptions.signal?.aborted) return JSON.stringify({ error: 'Request aborted' });
+
+        let sandbox: MakersSandbox | undefined;
+        try {
+          sandbox = options.getMirrorSandbox?.();
+        } catch {
+          // The EdgeOne runtime can fail to initialize its lazy sandbox proxy. Edge fetch still works.
+        }
 
         try {
           const diagnostics = await probeHomebrewMirrorsDeep({
-            ...options,
-            targets,
-            onProgress: options.onMirrorProgress
-              ? async (_result, report) => {
-                  await options.onMirrorProgress?.(report);
-                }
-              : undefined,
+            ...requestOptions,
+            sandbox,
+            onProgress: (_result, report) => options.onMirrorProgress?.(report),
           });
           return JSON.stringify(diagnostics, null, 2);
         } catch (err) {
@@ -1448,7 +1423,7 @@ export function createHomebrewTools(options: ToolOptions) {
         query: z.string().describe('Package token or app name, for example "wget", "google-chrome", "visual-studio-code", or "python".'),
       }),
       async execute({ query }) {
-        const result = await checkHomebrewFormulaIndex(query, options);
+        const result = await checkHomebrewFormulaIndex(query, requestOptions);
         return JSON.stringify(result, null, 2);
       },
     })

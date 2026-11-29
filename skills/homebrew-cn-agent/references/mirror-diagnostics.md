@@ -14,7 +14,7 @@ For desktop-only slowness or different behavior between Terminal and BrewUI, fol
 
 ## Behavior
 
-- Call `mirror_probe_deep` without arguments to check all mirrors in parallel.
+- Call `mirror_probe_deep` without arguments to check the built-in mirror list in parallel. The tool takes its targets from the server configuration.
 - The tool reports DNS, TCP, TLS, HTTP, git latency, commit hash, the compared branch (`commit_ref`), and sync status when available.
 - Probe the existing Git refs endpoints with bounded streaming reads; stop after finding `refs/heads/main` instead of waiting for the full tags advertisement. Do not replace TUNA's official repository URL just because one probe times out.
 - Prefer `main` over legacy `stable/master` refs. Compare hashes only when both the official source and mirror yielded the same branch. If the official baseline is missing, the branches differ, or HTTP connects but refs cannot be read, say **同步未验证**, not **同步正常**.

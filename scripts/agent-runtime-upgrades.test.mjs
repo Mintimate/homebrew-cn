@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { onRequestPost as stopPost } from '../agents/stop/index.ts';
 import { onRequestPost as chatPost } from '../agents/chat/index.ts';
+import { HOMEBREW_MIRROR_TARGETS } from '../agents/chat/_tools.ts';
 import { createSSEResponse, sseEvent } from '../agents/_shared.ts';
 
 const baseEnv = {
@@ -119,6 +120,34 @@ test('POST /chat streams ordinary questions in a single pass with no blocking cl
   assert.equal(usage?.total_tokens, 138);
 });
 
+test('POST /chat answers a missing brew symptom without tools or access to the sandbox', async (t) => {
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const request = JSON.parse(init.body);
+    requests++;
+    assert.deepEqual(request.tools ?? [], []);
+    return sseChunks([{
+      id: 'resp-brew-missing',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: '@makers/deepseek-v4-flash',
+      choices: [{ index: 0, delta: { role: 'assistant', content: '你用的是 macOS 还是 Linux？' }, finish_reason: 'stop' }],
+    }]);
+  });
+
+  for (const message of ['找不到 brew 命令，应该如何排查？', 'zsh: command not found: brew']) {
+    const response = await chatPost({
+      conversation_id: 'conv-brew-missing',
+      request: { body: { message } },
+      env: baseEnv,
+      get sandbox() { throw new Error('Brew troubleshooting must not access the sandbox'); },
+    });
+    const events = parseEvents(await response.text());
+    assert.deepEqual(events.map(event => event.type).filter(type => type !== 'usage'), ['ai_response'], message);
+  }
+  assert.equal(requests, 2);
+});
+
 test('POST /chat enables and forwards streaming reasoning deltas separately for multi-line error logs', async (t) => {
   const requests = [];
   const chunk = (delta, finish_reason = null) => ({
@@ -172,6 +201,9 @@ test('POST /chat enables and forwards streaming reasoning deltas separately for 
 
 test('POST /chat streams live partial mirror_probe_deep updates during single-pass tool execution', async (t) => {
   let turn = 0;
+  let sandboxReads = 0;
+  const probedTargets = [];
+  const pendingProbe = Promise.withResolvers();
   const chunk = (delta, finish_reason = null) => ({
     id: `resp-mirror-${turn}`,
     object: 'chat.completion.chunk',
@@ -180,11 +212,15 @@ test('POST /chat streams live partial mirror_probe_deep updates during single-pa
     choices: [{ index: 0, delta, finish_reason }],
   });
 
-  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(String(url), `${baseEnv.AI_GATEWAY_BASE_URL}/chat/completions`);
     const req = JSON.parse(init.body);
     assert.equal(req.stream, true);
     turn += 1;
     if (turn === 1) {
+      assert.equal(sandboxReads, 0, 'building a mirror request must not read the sandbox');
+      assert.deepEqual(req.tools.map(entry => entry.function.name), ['mirror_probe_deep']);
+      assert.deepEqual(req.tools[0].function.parameters.properties, {});
       return sseChunks([
         chunk({
           role: 'assistant',
@@ -192,7 +228,7 @@ test('POST /chat streams live partial mirror_probe_deep updates during single-pa
             index: 0,
             id: 'call_mirror_1',
             type: 'function',
-            function: { name: 'mirror_probe_deep', arguments: '{"include_official":true}' },
+            function: { name: 'mirror_probe_deep', arguments: '{}' },
           }],
         }),
         chunk({}, 'tool_calls'),
@@ -211,27 +247,47 @@ test('POST /chat streams live partial mirror_probe_deep updates during single-pa
       headers: { 'makers-conversation-id': 'conv-mirror-live-1' },
     },
     env: baseEnv,
-    sandbox: {
-      async runCode() {
-        return {
-          stdout: JSON.stringify({
-            ok: true,
-            name: 'USTC (中科大)',
-            git_ok: true,
-            http_status: 200,
-            latency_ms: 42,
-            commit_hash: 'abcdef1234567890',
-            commit_ref: 'refs/heads/main',
-          }),
-          stderr: '',
-          exitCode: 0,
-        };
-      },
+    get sandbox() {
+      sandboxReads++;
+      return {
+        commands: {
+          async run(command) {
+            const target = Object.entries(HOMEBREW_MIRROR_TARGETS).find(([, url]) => command.includes(url));
+            assert.ok(target, 'sandbox probe must use a built-in mirror');
+            const [name, url] = target;
+            probedTargets.push(url);
+            if (name.startsWith('TUNA')) await pendingProbe.promise;
+            return { stdout: JSON.stringify({
+              name, git_ok: true, http_status: 200, latency_ms: 42, ssl_ok: true,
+              commit_hash: 'a'.repeat(40), commit_ref: 'refs/heads/main', error: null,
+            }) };
+          },
+        },
+      };
     },
   });
 
   assert.equal(response.status, 200);
-  const events = parseEvents(await response.text());
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const events = [];
+  try {
+    while (!events.some(event => event.partial)) {
+      const next = await reader.read();
+      assert.equal(next.done, false, 'the stream must publish a partial result before the delayed probe finishes');
+      events.push(...parseEvents(decoder.decode(next.value)));
+    }
+    assert.equal(turn, 1);
+    assert.equal(sandboxReads, 1);
+  } finally {
+    pendingProbe.resolve();
+  }
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    events.push(...parseEvents(decoder.decode(next.value)));
+  }
+  assert.deepEqual(probedTargets.sort(), Object.values(HOMEBREW_MIRROR_TARGETS).sort());
   const toolCalls = events.filter(e => e.type === 'tool_call');
   const partialResults = events.filter(e => e.type === 'tool_result' && e.partial === true);
   const finalResults = events.filter(e => e.type === 'tool_result' && !e.partial);
@@ -242,6 +298,7 @@ test('POST /chat streams live partial mirror_probe_deep updates during single-pa
   assert.ok(partialResults.length >= 1, 'live partial mirror results stream before tool completion');
   assert.equal(finalResults.length, 1);
   assert.equal(finalResults[0].name, 'mirror_probe_deep');
+  assert.equal(JSON.parse(finalResults[0].content).report.find(entry => entry.name.startsWith('USTC')).sync_status, 'synced');
   assert.equal(answers.map(e => e.content).join(''), '中科大镜像已同步，建议优先试用，云端延迟不代表本机速度。');
 });
 

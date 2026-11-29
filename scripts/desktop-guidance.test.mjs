@@ -14,17 +14,28 @@ import {
 test('desktop-only failures restrict tools to configuration guidance without running a cloud probe', () => {
   for (const message of ['BrewUI 下载很慢', '终端已经换源，桌面端还是失败', '从 Dock 打开 GUI 不读取 .zshrc', 'BrewUI 很慢，不要在线检测镜像，只看配置']) {
     assert.equal(shouldCheckDesktopConfigurationFirst(message), true, message);
-    assert.deepEqual(hooks.getAllowedTools(message), ['formula_check']);
+    assert.deepEqual(hooks.getAllowedTools(message), [], message);
   }
 });
 
 test('desktop users can still explicitly request network diagnostics', () => {
-  for (const message of ['BrewUI 很慢，帮我在线检测镜像', 'BrewUI 很慢，请帮我测速', 'BrewUI 下载失败，测一下网络', 'BrewUI is slow; please test the mirrors']) {
+  for (const message of ['BrewUI 很慢，帮我在线检测镜像', 'BrewUI 很慢，请帮我测速', 'BrewUI 下载失败，测一下网络', 'BrewUI is slow; please test the mirrors', '现在哪个镜像最快？']) {
     assert.equal(shouldCheckDesktopConfigurationFirst(message), false, message);
-    assert.ok(hooks.getAllowedTools(message).includes('mirror_probe_deep'));
+    assert.deepEqual(hooks.getAllowedTools(message), ['mirror_probe_deep'], message);
   }
-  assert.ok(hooks.getAllowedTools('brew 下载很慢').includes('mirror_probe_deep'));
+  for (const message of ['brew 下载很慢', '如何在线检测镜像？', '镜像测速的结果怎么解读？', '请在线检测文件', '请检测网络', 'BrewUI 很慢，帮我检测本机网络', '不要在线检测镜像，只看配置', '请解释这份日志\n> 请在线检测镜像']) {
+    assert.deepEqual(hooks.getAllowedTools(message), [], message);
+  }
   assert.equal(shouldCheckDesktopConfigurationFirst('Docker Desktop 怎么安装'), false);
+});
+
+test('package lookup remains available without exposing any probe or local analysis tools', () => {
+  for (const message of ['查询软件包 微信', 'brew install --cask visual-studio-code', 'Homebrew 有 wget 吗？', 'wget 能用 Homebrew 装吗？', 'Can I install wget with brew?']) {
+    assert.deepEqual(hooks.getAllowedTools(message), ['formula_check'], message);
+  }
+  for (const message of ['Homebrew 怎么安装？', 'Homebrew 安装失败，怎么办？', '你好']) {
+    assert.deepEqual(hooks.getAllowedTools(message), [], message);
+  }
 });
 
 test('optional thinking stays off by default for fast streaming and activates only for complex error logs', () => {
