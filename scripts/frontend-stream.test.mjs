@@ -20,7 +20,7 @@ const inlineErrorCode = script.slice(script.indexOf('function renderInlineError(
 const keydownAndStopCode = script.slice(script.indexOf('// Enter sends immediately;'), script.indexOf('window.sendQuickAction ='));
 const traceAndReasoningCode = script.slice(script.indexOf('const TRACE_ICON_OK ='), script.indexOf('let activeAssistantMessage ='))
   + '\n' + script.slice(script.indexOf('function setTraceOpen('), script.indexOf('function createAgentSkeleton('))
-  + '\n' + script.slice(script.indexOf('function updateProgressElapsed('), script.indexOf('function handleToolCallEvent('));
+  + '\n' + script.slice(script.indexOf('function ensureTraceVisible('), script.indexOf('function handleToolCallEvent('));
 const sendMessageCode = script.slice(script.indexOf('async function sendMessage('), script.indexOf('function loadHtml2Canvas('));
 const newConversationCode = conversationCode.slice(conversationCode.indexOf('function startNewConversation('));
 
@@ -120,7 +120,6 @@ async function runStream(events, {
     tracePanel,
     traceIndicator: element(),
     traceSummary: element(),
-    progressElapsed: element(),
     timelineEl,
     richStack,
     connectingEl,
@@ -226,7 +225,6 @@ async function runStream(events, {
     handleToolCallEvent(skel, name) { toolCalls.push(name); },
     handleToolResultEvent(skel, name) { toolResults.push(name); },
     renderRichToolContent() {},
-    formatEventClock: () => '12:00:00',
     updateSendState() {},
     setPackageQueryMode() {},
     resizeChatInput() {},
@@ -403,9 +401,23 @@ test('reasoning remains separate from the streamed final answer and collapses cl
   ], { split: true });
   assert.equal(skeleton.reasoningContent.textContent, '先检查配置。\n\n再检查下载。');
   assert.equal(skeleton.reasoningSection.hidden, false);
+  assert.equal(skeleton.tracePanel.classList.contains('has-reasoning'), true);
   assert.equal(skeleton.traceRoot.hidden, false);
   assert.equal(skeleton.traceOpen, false, 'trace auto-collapses when answer starts streaming');
   assert.equal(skeleton.textContent.textContent, '最终建议');
+});
+
+test('direct streaming response keeps trace hidden and wraps user text in a user-bubble', async () => {
+  const { skeleton, context } = await runStream([
+    { type: 'ai_response', content: '恢复官方源步骤：' },
+    { type: 'ai_response', content: '运行配置脚本。' },
+  ], { split: true });
+  assert.equal(skeleton.traceRoot.hidden, true, 'direct answer must not display an unnecessary trace box');
+  assert.equal(skeleton.connectingEl.hidden, true);
+  assert.equal(skeleton.textContent.textContent, '恢复官方源步骤：运行配置脚本。');
+  const userRow = context.messagesContainer.children.find(child => child.className === 'message user');
+  assert.ok(userRow, 'user message row should be appended');
+  assert.match(userRow.innerHTML, /^<div class="user-bubble">.*<\/div>$/);
 });
 
 test('Enter sends message while Shift+Enter, Ctrl/Meta+Enter, and IME composition do not send', () => {
@@ -509,8 +521,8 @@ test('failed, stopped, and incomplete streams never offer suggested follow-ups',
   }
 });
 
-test('internal intent routing is hidden while useful tools remain visible', async () => {
-  const { toolCalls, toolResults, statuses } = await runStream([
+test('internal intent routing is silently ignored while useful tools remain visible', async () => {
+  const { toolCalls, toolResults, statuses, skeleton } = await runStream([
     { type: 'thinking', content: '已收到问题，正在进行意图识别…' },
     { type: 'tool_call', name: 'intent_classify', arguments: '{}' },
     { type: 'tool_result', name: 'intent_classify', content: '{}' },
@@ -520,14 +532,15 @@ test('internal intent routing is hidden while useful tools remain visible', asyn
   ]);
   assert.deepEqual(toolCalls, ['analyze']);
   assert.deepEqual(toolResults, ['analyze']);
-  assert.equal(statuses.some(status => /意图|intent_classify/.test(status || '')), false);
-  assert.ok(statuses.includes('正在阅读你的问题…'));
+  assert.equal(statuses.some(status => /意图|intent_classify|正在阅读你的问题/.test(status || '')), false);
+  assert.equal(skeleton.steps.some(step => /正在阅读你的问题|意图/.test(step.label || '')), false);
 });
 
-test('new conversation resets id and session metrics, preserves drafts, and ignores clicks while busy', () => {
+test('new conversation resets id, guide mode, and session metrics, preserves drafts, and ignores clicks while busy', () => {
   let removals = 0;
   let metricsResetCount = 0;
-  const button = element(), feedback = element(), empty = element(), footer = element(), resume = element();
+  let guideResetCount = 0;
+  const button = element(), feedback = element(), empty = element(), footer = element();
   const context = vm.createContext({
     isGenerating: true,
     isStopping: false,
@@ -542,20 +555,15 @@ test('new conversation resets id and session metrics, preserves drafts, and igno
     activeUsageElement: {},
     currentToolName: 'analyze',
     diagnosticState: { analysis: { old: true }, fix: 'old' },
-    helpGuide: element(),
-    helpWarning: { value: '未发送的报告' },
-    helpDesktop: { value: '' },
-    helpTerminal: { value: '' },
-    helpFeedback: element(),
     chatFeedback: feedback,
     chatInput: { value: '未发送的问题', focus() {} },
     pendingImages: [{ name: 'unsent.png' }],
-    document: { getElementById: id => ({ 'chat-new-conversation': button, 'chat-footer': footer, 'chat-empty': empty, 'help-guide-resume': resume }[id]) },
+    document: { getElementById: id => ({ 'chat-new-conversation': button, 'chat-footer': footer, 'chat-empty': empty }[id]) },
     resetThinking() {},
     resetGlobalToolPanel() {},
     renderGlobalToolPanel() {},
     setPackageQueryMode() {},
-    updateHelpButtons() {},
+    setGuideMode(mode) { if (mode === null) guideResetCount += 1; },
     scrollToLatest() {},
   });
   vm.runInContext(newConversationCode, context);
@@ -568,13 +576,11 @@ test('new conversation resets id and session metrics, preserves drafts, and igno
   assert.equal(removals, 2);
   assert.equal(context.sessionTurnStats.length, 0);
   assert.equal(metricsResetCount, 1);
+  assert.equal(guideResetCount, 1);
   assert.equal(context.activeToolCards.size, 0);
   assert.equal(context.diagnosticState.analysis, null);
   assert.equal(context.chatInput.value, '未发送的问题');
   assert.equal(context.pendingImages[0].name, 'unsent.png');
-  assert.equal(context.helpWarning.value, '未发送的报告');
-  assert.equal(resume.hidden, false);
-  assert.equal(context.helpGuide.hidden, true);
   assert.equal(empty.hidden, false);
   assert.equal(footer.hidden, false);
   assert.match(feedback.textContent, /新对话.*已保留/);

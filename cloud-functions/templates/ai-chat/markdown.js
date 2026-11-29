@@ -120,54 +120,91 @@ export function getMarkdownClientSource() {
         }
 
         const createAnswerPresenter = function createAnswerPresenter(element, renderMarkdown, onUpdate) {
-            let text = "";
+            let fullText = "";
+            let shownLength = 0;
             let ended = false;
             let frameId = null;
+            let finishResolvers = [];
             const hasRaf = typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function";
 
-            function render() {
-                frameId = null;
-                if (!text) return;
+            function resolveAll() {
+                const list = finishResolvers;
+                finishResolvers = [];
+                for (let i = 0; i < list.length; i++) list[i]();
+            }
+
+            function paint(textToShow, isDone) {
+                if (!textToShow) return;
                 element.hidden = false;
-                element.innerHTML = renderMarkdown(text);
+                element.innerHTML = renderMarkdown(textToShow);
                 element.querySelectorAll(".code-copy-btn").forEach((button) => {
-                    button.disabled = !ended;
+                    button.disabled = !isDone;
                 });
                 onUpdate();
             }
 
-            function scheduleRender() {
-                if (!hasRaf) {
-                    render();
+            function stepFrame() {
+                frameId = null;
+                const remaining = fullText.length - shownLength;
+                if (remaining > 0) {
+                    // Stream smoothly at 60fps: real LLM token deltas reveal immediately,
+                    // while any sudden large block eases in smoothly instead of popping all at once.
+                    const step = remaining <= 24 ? remaining : Math.min(remaining, Math.max(18, Math.ceil(remaining / 8)));
+                    shownLength += step;
+                    paint(fullText.slice(0, shownLength), ended && shownLength >= fullText.length);
+                }
+                if (shownLength < fullText.length) {
+                    frameId = requestAnimationFrame(stepFrame);
                     return;
                 }
-                if (frameId !== null) return;
-                frameId = requestAnimationFrame(render);
+                if (ended) {
+                    element.classList.remove("is-revealing");
+                    paint(fullText, true);
+                    resolveAll();
+                }
             }
 
-            function finish() {
+            function flushNow() {
                 if (frameId !== null && hasRaf) {
                     cancelAnimationFrame(frameId);
                     frameId = null;
                 }
-                if (ended) return;
                 ended = true;
+                shownLength = fullText.length;
                 element.classList.remove("is-revealing");
-                render();
+                paint(fullText, true);
+                resolveAll();
             }
 
             return {
                 append(delta) {
                     if (ended || !delta) return;
-                    text += delta;
+                    fullText += delta;
                     element.classList.add("is-revealing");
-                    scheduleRender();
+                    if (!hasRaf) {
+                        shownLength = fullText.length;
+                        paint(fullText, false);
+                        return;
+                    }
+                    if (frameId === null) {
+                        frameId = requestAnimationFrame(stepFrame);
+                    }
                 },
                 finish() {
-                    finish();
-                    return Promise.resolve();
+                    if (ended && shownLength >= fullText.length) return Promise.resolve();
+                    ended = true;
+                    if (!hasRaf || shownLength >= fullText.length) {
+                        flushNow();
+                        return Promise.resolve();
+                    }
+                    return new Promise((resolve) => {
+                        finishResolvers.push(resolve);
+                        if (frameId === null) {
+                            frameId = requestAnimationFrame(stepFrame);
+                        }
+                    });
                 },
-                flush: finish,
+                flush: flushNow,
                 cancel() {
                     if (frameId !== null && hasRaf) {
                         cancelAnimationFrame(frameId);
@@ -175,6 +212,7 @@ export function getMarkdownClientSource() {
                     }
                     ended = true;
                     element.classList.remove("is-revealing");
+                    resolveAll();
                 }
             };
         };

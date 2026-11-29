@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { analyzeHomebrewText, hasHomebrewDiagnosticReport, inferFixOptions, redactDiagnosticText } from '../agents/chat/_tools.ts';
-import { __desktopGuidanceTestHooks as hooks, onRequestPost } from '../agents/chat/index.ts';
+import {
+  analyzeHomebrewText,
+  hasHomebrewDiagnosticReport,
+  inferFixOptions,
+  redactDiagnosticText,
+} from '../agents/chat/_tools.ts';
+import { __agentTestHooks as hooks, onRequestPost } from '../agents/chat/index.ts';
 import { buildSystemPrompt } from '../agents/chat/_prompt.ts';
 
 const doctor = `Please note that these warnings are just used to help the Homebrew maintainers.
@@ -51,8 +56,20 @@ HOMEBREW_API_DOMAIN=https://mirrors.ustc.edu.cn/homebrew-bottles/api
 HOMEBREW_API_DOMAIN=https://formulae.brew.sh/api
 `;
 
-const fakeIntent = route => ({ ok: true, route, is_homebrew_related: route !== 'reject', needs_sandbox: route === 'mirror_probe_deep', reason: 'test' });
-const parseEvents = chunks => chunks.map(chunk => JSON.parse(chunk.replace(/^data: /, '').trim()));
+function sseResponse(deltas, finishReason = 'stop', usage = undefined) {
+  const chunk = (delta, finish_reason = null, u = undefined) => ({
+    id: 'diag-stream',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'test-model',
+    choices: [{ index: 0, delta, finish_reason }],
+    ...(u ? { usage: u } : {}),
+  });
+  const body = [...deltas.map(d => chunk(d)), chunk({}, finishReason, usage)]
+    .map(item => `data: ${JSON.stringify(item)}\n\n`)
+    .join('') + 'data: [DONE]\n\n';
+  return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+}
 
 test('the observed six Doctor warning classes retain evidence without converting suggested mutations into repairs', () => {
   const result = analyzeHomebrewText(doctor);
@@ -151,70 +168,28 @@ HOMEBREW_API_DOMAIN=https://mirror.example/api`);
   assert.doesNotMatch(redactDiagnosticText('all_proxy=socks5://alice:proxy-secret@localhost:1080'), /alice|proxy-secret/);
 });
 
-test('Doctor and comparison evidence overrides misclassification without starting a cloud probe', () => {
+test('Doctor and comparison evidence restricts allowed tools away from cloud mirror probing', () => {
   for (const report of [doctor, comparison, 'Your system is ready to brew.']) {
     assert.ok(hasHomebrewDiagnosticReport(report));
-    for (const route of ['mirror_probe_deep', 'formula_check', 'brew_missing', 'restore_official', 'reject', 'general_homebrew']) {
-      const actual = hooks.applyDesktopIntentGuard(fakeIntent(route), '请解释这份报告', report);
-      assert.equal(actual.route, 'analysis_fix');
-      assert.equal(actual.needs_sandbox, false);
-      assert.equal(actual.is_homebrew_related, true);
-    }
+    const allowed = hooks.getAllowedTools('请解释这份报告', report);
+    assert.deepEqual(allowed, ['analyze', 'fix', 'formula_check']);
+    assert.equal(allowed.includes('mirror_probe_deep'), false);
   }
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('mirror_probe_deep'), `分析 BrewUI 诊断\n${doctor}\n在线检测镜像`).route, 'analysis_fix');
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('analysis_fix'), '请在线检测镜像', doctor).route, 'mirror_probe_deep');
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('analysis_fix'), '恢复官方源', doctor).route, 'restore_official');
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('restore_official'), '不要恢复官方源，只解释这份报告', doctor).route, 'analysis_fix');
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('formula_check'), 'brew info git', doctor).route, 'formula_check');
+  assert.ok(hooks.getAllowedTools('请在线检测镜像', doctor).includes('mirror_probe_deep'));
 });
 
-test('no-report Doctor requests ask for evidence through the skill, not a cloud check', () => {
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('mirror_probe_deep'), 'Doctor 中文解读，需要提供什么报告？').route, 'general_homebrew');
+test('no-report Doctor requests keep mirror probing disabled and supply triage guidance in the skill prompt', () => {
   assert.deepEqual(hooks.getAllowedTools('Doctor 中文解读，需要提供什么报告？'), ['formula_check']);
   const prompt = buildSystemPrompt('Doctor 中文解读');
   assert.match(prompt, /Doctor Report Triage/);
   assert.match(prompt, /Terminal And BrewUI Configuration Comparison/);
-  assert.equal(hooks.applyDesktopIntentGuard(fakeIntent('analysis_fix'), '我找不到终端里的 Homebrew 信息，请一步一步教我。\n[desktop]\nHOMEBREW_PREFIX: /opt/homebrew').route, 'general_homebrew');
 });
 
-test('beginners are not asked to repeat a known comparison and get a next step when settings agree', async () => {
+test('beginners are not asked to repeat a known comparison when prefix already matches', () => {
   const result = analyzeHomebrewText(comparison);
   const difference = result.issues.find(issue => issue.id === 'configuration_difference');
   assert.match(difference.suggestion, /安装位置相同/);
   assert.doesNotMatch(difference.suggestion, /先查看|HOMEBREW_PREFIX/);
-  const events = [];
-  for await (const chunk of hooks.runDirectAnalysisAndFix({ message: '[terminal]\nHOMEBREW_PREFIX: /opt/homebrew\n[desktop]\nHOMEBREW_PREFIX: /opt/homebrew' })) events.push(...parseEvents([chunk]));
-  const reply = events.find(event => event.type === 'ai_response').content;
-  assert.match(reply, /先做这一步/);
-  assert.match(reply, /下载提示/);
-  assert.doesNotMatch(reply, /```bash/);
-});
-
-test('SSE analysis returns full structured reports and readable guidance, saves follow-up context, never emits fix', async () => {
-  const chunks = [];
-  const saved = [];
-  for await (const chunk of hooks.runDirectAnalysisAndFix({ message: '帮我看 BrewUI 报告', extraContext: `${doctor}\n${comparison}`, session: { addItems: async items => saved.push(...items) } })) chunks.push(chunk);
-  const events = parseEvents(chunks);
-  assert.deepEqual(events.filter(event => event.type === 'tool_call').map(event => event.name), ['analyze']);
-  const analysis = JSON.parse(events.find(event => event.type === 'tool_result').content);
-  assert.equal(analysis.doctor.warning_count, 6);
-  const reply = events.find(event => event.type === 'ai_response').content;
-  assert.match(reply, /尚未检查或修改本机/);
-  assert.match(reply, /软件目录下载地址/);
-  assert.match(reply, /先做这一步/);
-  assert.equal((reply.match(/先做这一步/g) || []).length, 1);
-  assert.doesNotMatch(reply, /HOMEBREW_API_DOMAIN|```bash/);
-  assert.equal(saved.length, 2);
-  assert.equal(saved[1].content[0].text, reply);
-});
-
-test('aborted diagnostic requests produce no result or saved exchange', async () => {
-  const controller = new AbortController(); controller.abort();
-  const saved = [];
-  const events = [];
-  for await (const chunk of hooks.runDirectAnalysisAndFix({ message: doctor, signal: controller.signal, session: { addItems: async items => saved.push(...items) } })) events.push(...parseEvents([chunk]));
-  assert.equal(events.some(event => event.type === 'tool_result' || event.type === 'ai_response'), false);
-  assert.equal(saved.length, 0);
 });
 
 test('runtime Chinese guidance is generated from skill catalogues', () => {
@@ -225,29 +200,60 @@ test('runtime Chinese guidance is generated from skill catalogues', () => {
   assert.equal(issue.verification, rules.doctor_origin.verification);
 });
 
-test('HTTP endpoint guards a wrong classifier result and redacts before model, trace, SSE and session', async () => {
+test('HTTP endpoint streams analyze results without touching sandbox and redacts before model, trace, SSE and session', async () => {
   const originalFetch = globalThis.fetch;
   const requests = [];
   const saved = [];
   const attributes = [];
   globalThis.fetch = async (_url, options) => {
-    requests.push(JSON.parse(options.body));
-    return Response.json({ id: 'test', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(fakeIntent('restore_official')) } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+    const req = JSON.parse(options.body);
+    assert.equal(req.stream, true);
+    requests.push(req);
+    if (requests.length === 1) {
+      return sseResponse([
+        {
+          role: 'assistant',
+          tool_calls: [{
+            index: 0,
+            id: 'call_analyze_redact',
+            type: 'function',
+            function: { name: 'analyze', arguments: JSON.stringify({ text: comparison }) },
+          }],
+        },
+      ], 'tool_calls');
+    }
+    return sseResponse(
+      [{ role: 'assistant', content: '两端软件目录下载地址不一致，尚未检查或修改本机。' }],
+      'stop',
+      { prompt_tokens: 100, completion_tokens: 24, total_tokens: 124 },
+    );
   };
   try {
     const response = await onRequestPost({
-      request: { body: { message: '请对照配置', context: `${comparison}\nHOMEBREW_GITHUB_API_TOKEN=do-not-send-this` }, headers: { 'makers-conversation-id': 'test-report' } },
-      env: { AI_GATEWAY_API_KEY: 'test-key', AI_GATEWAY_BASE_URL: 'https://example.invalid/v1', AI_GATEWAY_MODEL: 'test-model' },
+      request: {
+        body: {
+          message: '请对照配置',
+          context: `${comparison}\nHOMEBREW_GITHUB_API_TOKEN=do-not-send-this`,
+        },
+        headers: { 'makers-conversation-id': 'test-report' },
+      },
+      env: {
+        AI_GATEWAY_API_KEY: 'test-key',
+        AI_GATEWAY_BASE_URL: 'https://example.invalid/v1',
+        AI_GATEWAY_MODEL: 'test-model',
+      },
       store: { openaiSession: () => ({ getItems: async () => [], addItems: async items => saved.push(...items) }) },
       tracer: { setAttributes: values => attributes.push(values) },
       sandbox: { runCode: () => { throw new Error('Local report must not invoke the cloud sandbox'); } },
     });
     const body = await response.text();
-    assert.equal(requests.length, 1);
-    assert.match(body, /analysis_fix/);
+    assert.equal(requests.length, 2);
     assert.match(body, /configuration_difference/);
+    assert.match(body, /"type":"suggest_actions"/);
     assert.match(body, /\[DONE\]/);
-    assert.equal(saved.length, 2);
+    assert.ok(saved.length >= 2);
     assert.doesNotMatch(JSON.stringify({ requests, body, saved, attributes }), /do-not-send-this/);
-  } finally { globalThis.fetch = originalFetch; }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

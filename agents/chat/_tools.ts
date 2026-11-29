@@ -22,6 +22,8 @@ export interface ToolOptions {
   signal?: AbortSignal;
   sandbox?: MakersSandbox;
   allowedTools?: HomebrewToolName[];
+  onMirrorProgress?: (report: MirrorDiagnosticResult[]) => void | Promise<void>;
+  previousReport?: string;
 }
 
 export type HomebrewToolName = 'diagnose' | 'mirror_probe_deep' | 'analyze' | 'fix' | 'formula_check';
@@ -1384,8 +1386,8 @@ export function createHomebrewTools(options: ToolOptions) {
       description:
         'Run a deeper Homebrew mirror probe from the EdgeOne sandbox, including DNS resolution, TCP connect, TLS handshake, HTTP git info/refs, and git ls-remote when available. Use for real network diagnostics of Homebrew mirrors.',
       parameters: z.object({
-        mirror_name: z.string().optional().describe('The mirror name to check. If omitted, all mirrors are checked in parallel.'),
-        mirror_url: z.string().optional().describe('The git URL of the mirror. Required if mirror_name is provided.'),
+        mirror_name: z.string().nullable().optional().describe('The mirror name to check. Pass null or omit to check all mirrors in parallel.'),
+        mirror_url: z.string().nullable().optional().describe('The git URL of the mirror. Required only when mirror_name is provided.'),
       }),
       async execute({ mirror_name, mirror_url }) {
         const targets: Record<string, string> = mirror_name && mirror_url
@@ -1393,7 +1395,15 @@ export function createHomebrewTools(options: ToolOptions) {
           : HOMEBREW_MIRROR_TARGETS;
 
         try {
-          const diagnostics = await probeHomebrewMirrorsDeep({ ...options, targets });
+          const diagnostics = await probeHomebrewMirrorsDeep({
+            ...options,
+            targets,
+            onProgress: options.onMirrorProgress
+              ? async (_result, report) => {
+                  await options.onMirrorProgress?.(report);
+                }
+              : undefined,
+          });
           return JSON.stringify(diagnostics, null, 2);
         } catch (err) {
           return JSON.stringify({
@@ -1411,7 +1421,9 @@ export function createHomebrewTools(options: ToolOptions) {
         text: z.string().describe('User-provided Doctor output or labeled [terminal]/[desktop] reports and selected mirror settings. Do not request a full env dump; redact credentials before sharing.'),
       }),
       execute({ text }) {
-        return JSON.stringify(analyzeHomebrewText(text), null, 2);
+        const redacted = redactDiagnosticText(text);
+        const combined = combineConfigurationReports(redacted, options.previousReport);
+        return JSON.stringify(analyzeHomebrewText(combined), null, 2);
       }
     }),
 
