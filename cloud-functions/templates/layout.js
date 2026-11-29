@@ -10,8 +10,24 @@ import { getStatsCard } from './stats-card.js';
 import { getStyles } from './styles.js';
 import { getSupportDialog } from './support.js';
 
+function renderUmamiScript(scriptUrl, websiteId) {
+  const id = websiteId?.trim();
+  if (!scriptUrl || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id ?? '')) return '';
+
+  let url;
+  try {
+    url = new URL(scriptUrl);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return '';
+
+  const src = url.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+  return `\n    <script defer src="${src}" data-website-id="${id}"></script>`;
+}
+
 // 沿用生产站工作区结构，将 V7 引导融合到安装面板。
-export function renderPage() {
+export function renderPage({ umamiScriptUrl, umamiWebsiteId } = {}) {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -42,7 +58,7 @@ export function renderPage() {
     <script>try{var t=localStorage.getItem('brew-cn-theme');document.documentElement.dataset.theme=t==='light'||t==='dark'?t:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}catch(e){}</script>
 ${getStyles()}
     <script id="adsense-loader" async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8322854923336162" crossorigin="anonymous" onerror="this.dataset.loadFailed='true'"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" defer></script>${renderUmamiScript(umamiScriptUrl, umamiWebsiteId)}
 </head>
 <body>
     <a class="skip-link" href="#main">跳到主要内容</a>

@@ -304,6 +304,10 @@ AI_GATEWAY_ENABLE_THINKING=true
 
 官方说明：[Agent 快速开始](https://pages.edgeone.ai/zh/document/agents-quick-start)、[Models 概览](https://pages.edgeone.ai/zh/document/models)。
 
+### Umami 站点统计
+
+首页在 `UMAMI_SCRIPT_URL` 和 `UMAMI_WEBSITE_ID` 均有效时加载 Umami。可在本地 `.env` 或 Makers 控制台的「项目设置 → 环境变量」配置这两项，示例值见 `.env.example`。
+
 ### 构建与类型检查
 
 ```bash

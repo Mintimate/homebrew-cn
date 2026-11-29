@@ -3,7 +3,10 @@ import { renderPage } from './templates/layout.js';
 // EdgeOne Pages Node Functions 入口
 // 对应路由: /
 export function onRequest(context) {
-  const html = renderPage();
+  const html = renderPage({
+    umamiScriptUrl: context?.env?.UMAMI_SCRIPT_URL,
+    umamiWebsiteId: context?.env?.UMAMI_WEBSITE_ID,
+  });
 
   return new Response(html, {
     headers: {
