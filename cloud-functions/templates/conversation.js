@@ -45,13 +45,15 @@ export function getConversationClientLines() {
             jumpLatest.hidden = followLatest;
         }
         function startNewConversation() {
-            if (isGenerating) return;
+            if (isGenerating || (typeof isStopping !== "undefined" && isStopping)) return;
             convId = createConversationId();
             messagesContainer.querySelectorAll(".message.user,.agent-message-row").forEach(message => message.remove());
             activeToolCards.clear();
             activeAssistantMessage = activeTextContent = activeUsageElement = null;
             currentToolName = "";
             diagnosticState = {analysis: null, fix: ""};
+            if (typeof sessionTurnStats !== "undefined" && Array.isArray(sessionTurnStats)) sessionTurnStats.length = 0;
+            if (typeof renderSessionMetricsBar === "function") renderSessionMetricsBar([]);
             resetThinking();resetGlobalToolPanel();renderGlobalToolPanel();
             helpGuide.hidden = true;
             document.getElementById("chat-footer").hidden = false;
