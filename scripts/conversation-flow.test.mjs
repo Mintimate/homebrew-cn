@@ -66,6 +66,7 @@ async function request(message, session, extra = {}) {
 test('every known Doctor warning exposes scope, installation impact and action timing; unknown and errors do not reassure', () => {
   for (const heading of [
     'The current git origin is:',
+    "Your Homebrew's prefix is not /opt/homebrew.",
     'Some installed casks are deprecated or disabled.',
     'Some installed kegs have no formulae!',
     'Some installed formulae are deprecated or disabled.',

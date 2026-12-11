@@ -32,6 +32,7 @@ export function getQuickHelp() {
     <div class="quick-help-content">
     <div class="faq-list">
       <details><summary>安装后提示 brew: command not found？</summary><p>先重新打开终端，或执行安装末尾输出的环境配置命令。如果仍找不到 brew，请将报错与系统信息交给 AI 排障。</p></details>
+      <details><summary>没有 sudo 权限，或想安装到自定义目录怎么办？</summary><p>脚本已支持按需调用 <code>sudo</code>（目录对当前用户可写时不请求密码），并对齐 Homebrew 7 新增 <code>-p / --path &lt;目录&gt;</code> 参数。Linux 无 <code>sudo</code> 用户可追加 <code>-- --path "$HOME/.brew"</code> 免提权安装；注意新安装路径 UTF-8 字节长度需不超过平台默认路径（Linux 26 字节、Apple Silicon 13 字节、Intel 10 字节），否则预编译包无法重定位。</p></details>
       <details><summary>已经安装了 Homebrew，能只更换镜像吗？</summary><p>可以。使用上方配置命令的 <code>--configure</code> 模式，只调整现有 Homebrew 的镜像配置。脚本会备份并迁移旧镜像设置，PATH 配置单独保留；选择 <code>4) 官方源</code> 可恢复上游。</p></details>
       <details><summary>哪些系统可以使用 Homebrew 桌面版？</summary><p>官方 BrewUI 需要 <code>macOS 26+</code>。其他受支持系统仍可使用 Homebrew 命令行；Linux 不提供 BrewUI。</p></details>
       <details><summary>终端已换源，BrewUI 为什么没有生效？</summary><p>BrewUI 不读取 <code>.zshrc</code> 等 Shell 启动文件。使用 <code>--configure</code> 将镜像迁移到 <code>$(brew --prefix)/etc/homebrew/brew.env</code>，再退出并重启 BrewUI，在 Configuration 中核对。仍有差异时，检查用户级或 XDG 配置是否覆盖。</p></details>
@@ -62,5 +63,6 @@ export function getStepsAndMirrors() {
       <div class="path-item"><span>Intel Mac</span><code>/usr/local</code></div>
       <div class="path-item"><span>Linux</span><code>/home/linuxbrew/.linuxbrew</code></div>
     </div>
+    <p class="mirror-note">支持 <code>-p / --path &lt;目录&gt;</code> 自定义前缀（新安装字节长度需不超过对应平台默认路径，个人可写目录免 <code>sudo</code>）。</p>
   </section>`;
 }

@@ -135,6 +135,7 @@ export function getStyles() {
     .configuration-details { margin: -6px 0 18px; font-size: .875rem; color: var(--text-muted); }
     .configuration-details summary { padding: 6px 0; }
     .configuration-details p { padding: 6px 0; overflow-wrap: anywhere; }
+    .configuration-details .command-block { margin-top: 8px; }
     .desktop-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .compatibility-tag { font-size: 12px; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 4px; }
     .desktop-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; margin: 0 0 20px; font-size: .875rem; }

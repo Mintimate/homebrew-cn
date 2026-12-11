@@ -18,23 +18,33 @@ function command(id, label, value, shell, primary = true) {
 function management(os, shell) {
   return `<details class="uninstall-details management-details">
     <summary>${trashIcon}卸载 Homebrew${chevronIcon}</summary>
-    <p class="danger-note">将移除 Homebrew 及已安装的软件包。仅需换源时，请使用「配置镜像」；卸载脚本会要求确认后再执行。</p>
+    <p class="danger-note">将移除 Homebrew 及已安装的软件包。仅需换源时，请使用「配置镜像」；自定义目录安装可追加 <code>--path &lt;目录&gt;</code>，脚本会要求确认后再执行。</p>
     ${command('uninstall-command-' + os, '卸载命令', `/bin/${shell} -c "$(curl -fsSL ${installUrl})" -- --uninstall`, shell, false)}
   </details>`;
 }
 
 function platformPanel(os, shell) {
   const isMac = os === 'macos';
+  const customPathCmd = isMac
+    ? command('custom-install-command-macos', '自定义短路径安装', `/bin/zsh -c "$(curl -fsSL ${installUrl})" -- --path /opt/brew`, shell, false)
+    : command('custom-install-command-linux', '免 sudo 自定义路径安装', `/bin/bash -c "$(curl -fsSL ${installUrl})" -- --path "$HOME/.brew"`, shell, false);
+  const customPathCopy = isMac
+    ? '目标目录已归当前账号且可写时免 <code>sudo</code>。也支持 <code>-p / --path</code> 指定安装目录；Homebrew 7 要求新安装路径 UTF-8 字节长度不超过默认前缀（Apple Silicon <code>13</code> 字节、Intel <code>10</code> 字节），否则预编译包（bottles）会退化为源码编译：'
+    : '无管理员权限（如共享服务器）可通过 <code>-p / --path</code> 安装到个人可写目录，全程免 <code>sudo</code>。Homebrew 7 要求新安装路径 UTF-8 字节长度不超过默认路径（<code>26</code> 字节），以保证预编译包（bottles）正常重定位：';
   return `<div class="os-panel" id="os-${os}" role="tabpanel" aria-labelledby="os-tab-${os}"${isMac ? '' : ' hidden'}>
     <div class="onboarding-content" data-onboarding-panel="install">
       ${command('install-command-' + os, '安装命令', `/bin/${shell} -c "$(curl -fsSL ${installUrl})"`, shell)}
-      <p class="panel-hint">${isMac ? '需要 Xcode Command Line Tools，脚本会检测并提示安装。' : '需要 Git、curl 及构建依赖，脚本会检测并提示安装。'}</p>
+      <p class="panel-hint">${isMac ? '需要 Xcode Command Line Tools，脚本会检测并提示安装；仅在目录权限不足时按需请求 sudo。' : '需要 Git、curl 及构建依赖，脚本会检测并提示安装；仅在目录权限不足时按需请求 sudo。'}</p>
+      <details class="configuration-details custom-path-details"><summary>无 sudo 权限或自定义安装目录？（<code>--path</code>）</summary>
+        <p>${customPathCopy}</p>
+        ${customPathCmd}
+      </details>
     </div>
     <div class="onboarding-content" data-onboarding-panel="configure" hidden>
       ${command('configure-command-' + os, '换源命令', `/bin/${shell} -c "$(curl -fsSL ${installUrl})" -- --configure`, shell)}
       <p class="panel-hint">仅配置已有 Homebrew，备份并迁移旧镜像设置，不重新安装或升级软件。${isMac ? '完成后重新打开终端和 BrewUI。' : '完成后重新打开终端。'}</p>
       <details class="configuration-details"><summary>镜像配置写入哪里？</summary>
-        <p>写入 <code>$(brew --prefix)/etc/homebrew/brew.env</code>，使用 <code>NAME=value</code>，不加 <code>export</code>。脚本会检查用户级与 XDG 配置中的覆盖设置。${isMac ? 'BrewUI 不读取 .zshrc；修改后重启应用，在 Configuration 中核对生效地址。' : ''}</p>
+        <p>写入 <code>$(brew --prefix)/etc/homebrew/brew.env</code>，使用 <code>NAME=value</code>，不加 <code>export</code>。脚本会检查用户级与 XDG 配置中的覆盖设置；若安装在未加入 PATH 的自定义目录，可追加 <code>--path &lt;目录&gt;</code> 指定。${isMac ? 'BrewUI 不读取 .zshrc；修改后重启应用，在 Configuration 中核对生效地址。' : ''}</p>
       </details>
     </div>
     <div class="onboarding-content" data-onboarding-panel="desktop"${isMac ? ' id="desktop-guide"' : ''} hidden>

@@ -14,7 +14,7 @@ Use this interactive configuration flow for an existing installation, including 
 /bin/zsh -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --configure
 ```
 
-For Linux CLI users, use `/bin/bash` instead of `/bin/zsh`; BrewUI is not available on Linux.
+For Linux CLI users, use `/bin/bash` instead of `/bin/zsh`; BrewUI is not available on Linux. If Homebrew was installed into a custom directory via `-p` / `--path` and is not yet in `PATH`, append `--path <目录>` after `--configure` to target that installation directly.
 
 Explain that this configures the existing Homebrew installation rather than reinstalling it. The script persists its mirror settings in `$(brew --prefix)/etc/homebrew/brew.env`, keeps PATH setup separate, and checks for conflicting user or XDG configuration. Follow the script's migration prompts and keep its configuration backups.
 

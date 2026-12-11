@@ -635,6 +635,7 @@ type DiagnosticRuleId = keyof typeof HOMEBREW_CN_DIAGNOSTIC_RULES;
 
 const DOCTOR_HEADINGS: Array<[RegExp, DiagnosticRuleId]> = [
   [/^The current git origin is:/i, 'doctor_origin'],
+  [/^Your Homebrew's prefix is not /i, 'doctor_nondefault_prefix'],
   [/^Some installed casks are deprecated or disabled\./i, 'doctor_deprecated_casks'],
   [/^Some installed kegs have no formulae!/i, 'doctor_orphaned_kegs'],
   [/^Some installed formulae are deprecated or disabled\./i, 'doctor_deprecated_formulae'],
@@ -978,7 +979,7 @@ export function generateFixScript({ issue_ids, os_type, arch }: FixOptions): str
     scriptLines.push(`  eval "$(${prefix}/bin/brew shellenv)"`);
     scriptLines.push('  brew --version');
     scriptLines.push('else');
-    scriptLines.push('  echo "未找到预期的 brew 可执行文件，请先确认安装位置。"');
+    scriptLines.push('  echo "未在默认路径找到 brew 可执行文件；如安装时使用了 -p / --path 自定义目录，请将路径替换为实际目录后验证。"');
     scriptLines.push('fi');
     scriptLines.push('# 临时验证成功后，再确认对应 shell profile 的持久 PATH 配置。');
   }

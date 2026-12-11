@@ -27,11 +27,12 @@ Generate persistent repair commands only after the target prefix and shell profi
 
 Keep PATH repair separate from mirror configuration. `brew.env` contains mirror `NAME=value` settings, not `eval` or `brew shellenv` commands. If the CLI works but BrewUI fails or downloads slowly, follow `desktop-setup.md` instead of appending more PATH or mirror exports to shell profiles.
 
-## Default Prefixes
+## Default And Custom Prefixes
 
-- macOS Apple Silicon: `/opt/homebrew`; shell injection is `eval "$(/opt/homebrew/bin/brew shellenv)"`.
-- macOS Intel: `/usr/local`; shell injection is `eval "$(/usr/local/bin/brew shellenv)"`.
-- Linux: `/home/linuxbrew/.linuxbrew`; shell injection is `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"`.
+- macOS Apple Silicon: `/opt/homebrew` (13 bytes); shell injection is `eval "$(/opt/homebrew/bin/brew shellenv)"`.
+- macOS Intel: `/usr/local` (10 bytes); shell injection is `eval "$(/usr/local/bin/brew shellenv)"`.
+- Linux: `/home/linuxbrew/.linuxbrew` (26 bytes); shell injection is `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"`.
+- Custom `--path <目录>` (e.g. rootless `~/.brew` on Linux or `/opt/brew`): shell injection is `eval "$(<目录>/bin/brew shellenv)"`. If a user installed without `sudo` via `-p` / `--path`, check `<目录>/bin/brew` as well rather than assuming only the default prefix exists.
 
 ## Shell Profiles
 
