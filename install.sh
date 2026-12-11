@@ -152,6 +152,35 @@ assert_safe_prefix_boundary() {
     fi
 }
 
+# 检查目录是否可读且为空（包含隐藏文件；不可读或非目录返回 2，非空返回 1）
+is_directory_empty() {
+    local dir="$1"
+    [[ -d "$dir" && ! -L "$dir" && -r "$dir" && -x "$dir" ]] || return 2
+    [[ "$(LC_ALL=C ls -A "$dir" 2>/dev/null | wc -c | tr -d ' ')" == "0" ]]
+}
+
+# 新安装使用自定义 --path 时要求目标尚不存在或为空目录，防止与已有文件混放或后续卸载误删
+assert_empty_or_absent_custom_prefix() {
+    local target="$1" raw="${2:-$1}" rc=0
+    if [[ -L "$raw" || -L "$target" ]]; then
+        abort "自定义安装路径不能是符号链接，请指定独立的新目录或空目录: $raw"
+    fi
+    if [[ ! -e "$target" ]]; then
+        return 0
+    fi
+    if [[ ! -d "$target" ]]; then
+        abort "自定义安装路径已存在且不是目录: $target"
+    fi
+    is_directory_empty "$target" || rc=$?
+    if [[ "$rc" -eq 0 ]]; then
+        return 0
+    elif [[ "$rc" -eq 2 ]]; then
+        abort "无法检查自定义安装目录是否为空（缺少读取权限）: $target\n  为避免与已有文件混放或后续卸载误删，--path 新安装要求目标目录尚不存在或为当前用户可读的空目录。\n  若该目录内已有 Homebrew 安装，请改用 --configure --path \"$target\"。"
+    else
+        abort "自定义安装目录非空，已拒绝覆盖安装: $target\n  为避免与目录内已有文件混放及后续卸载误删，--path 新安装要求目标目录尚不存在或为空目录。\n  若该目录内已有 Homebrew 安装，请检查 \"$target/bin/brew\" 并改用 --configure --path \"$target\"；否则请改用专用空目录（如 \"${HOME%/}/.brew\" 或 /opt/brew）。"
+    fi
+}
+
 # 校验并规范化 -p / --path 自定义前缀（对齐 Homebrew 7 官方安装器规则）
 validate_custom_prefix() {
     local raw="$1" arch="$2" os="$3" check_mode="${4:-new}"
@@ -212,6 +241,7 @@ validate_custom_prefix() {
             fi
             abort "自定义安装路径 \"$resolved\"（${resolved_len} 字节）超过当前平台默认路径 \"$default_prefix\" 的长度上限（${default_len} 字节）。\n  Homebrew 7 要求新安装的自定义前缀字节长度不超过默认路径，否则预编译包（bottles）无法重定位并会退化为 Tier 3 源码编译。\n  请改用不超过 ${default_len} 字节的短路径（如 ${hint_example}）。"
         fi
+        assert_empty_or_absent_custom_prefix "$resolved" "$raw"
     fi
 
     RESOLVED_CUSTOM_PREFIX="$resolved"
@@ -357,6 +387,25 @@ remove_path_on_demand_sudo() {
         return 0
     fi
     run_with_sudo "$target" "$os" "$arch" rm -rf "$target"
+}
+
+remove_file_on_demand_sudo() {
+    local target="$1" os="$2" arch="$3"
+    if rm -f "$target" 2>/dev/null && [[ ! -e "$target" && ! -L "$target" ]]; then
+        return 0
+    fi
+    run_with_sudo "$target" "$os" "$arch" rm -f "$target"
+}
+
+# 仅在目录确认为空时调用 rmdir（绝不递归删除非空目录）
+rmdir_if_empty_on_demand_sudo() {
+    local target="$1" os="$2" arch="$3"
+    [[ -d "$target" && ! -L "$target" ]] || return 1
+    is_directory_empty "$target" || return 1
+    if rmdir "$target" 2>/dev/null && [[ ! -e "$target" && ! -L "$target" ]]; then
+        return 0
+    fi
+    run_with_sudo "$target" "$os" "$arch" rmdir "$target"
 }
 
 # ========== 前置检查 ==========
@@ -572,8 +621,14 @@ install_homebrew() {
     local arch="$1"
     local os="$2"
     local prefix="${3:-}"
+    local default_prefix
+    default_prefix="$(get_homebrew_prefix "$arch" "$os")"
     if [[ -z "$prefix" ]]; then
-        prefix="$(get_homebrew_prefix "$arch" "$os")"
+        prefix="$default_prefix"
+    fi
+
+    if [[ "$prefix" != "$default_prefix" ]]; then
+        assert_empty_or_absent_custom_prefix "$prefix"
     fi
 
     # Determine HOMEBREW_REPOSITORY (对齐官方安装器：Linux 与 /usr/local 使用子目录 Homebrew)
@@ -1103,6 +1158,98 @@ show_finish_info() {
     fi
 }
 
+# 安全卸载自定义 --path 目录：仅精确删除 Homebrew 自身文件与已知子目录，并仅在目录彻底为空时 rmdir
+remove_custom_prefix_homebrew() {
+    local prefix="$1" os="$2" arch="$3"
+    local rel target parent entry link_target dir
+
+    # 1. 若 $prefix 本身是 Homebrew Git 仓库（macOS 自定义前缀布局），仅逐个删除 Git 追踪文件再移除 .git
+    if [[ -d "$prefix/.git" ]] && command_exists git && git -C "$prefix" ls-files --error-unmatch bin/brew >/dev/null 2>&1; then
+        while IFS= read -r -d '' rel; do
+            [[ -n "$rel" && "$rel" != /* && "/$rel/" != */../* ]] || continue
+            target="$prefix/$rel"
+            if [[ -e "$target" || -L "$target" ]]; then
+                remove_file_on_demand_sudo "$target" "$os" "$arch"
+            fi
+            parent="${target%/*}"
+            while [[ "$parent" != "$prefix" && "$parent" == "$prefix/"* ]]; do
+                rmdir_if_empty_on_demand_sudo "$parent" "$os" "$arch" || break
+                parent="${parent%/*}"
+            done
+        done < <(git -C "$prefix" ls-files -z 2>/dev/null || true)
+        echo -e "  ${RED}删除:${NC} $prefix/.git"
+        remove_path_on_demand_sudo "$prefix/.git" "$os" "$arch"
+    fi
+
+    # 2. 精确删除已知仅属于 Homebrew 的子目录与文件（绝不整目录 rm -rf "$prefix"）
+    local known_paths=(
+        "$prefix/Homebrew"
+        "$prefix/Caskroom"
+        "$prefix/Cellar"
+        "$prefix/bin/brew"
+        "$prefix/etc/homebrew"
+        "$prefix/var/homebrew"
+        "$prefix/lib/homebrew"
+        "$prefix/Library/Homebrew"
+        "$prefix/Library/Taps"
+        "$prefix/Library/Locks"
+        "$prefix/Library/Logs"
+        "$prefix/Library/Caches"
+        "$prefix/share/doc/homebrew"
+        "$prefix/etc/bash_completion.d/brew"
+        "$prefix/share/man/man1/brew.1"
+        "$prefix/share/zsh/site-functions/_brew"
+    )
+    for dir in "${known_paths[@]}"; do
+        if [[ -e "$dir" || -L "$dir" ]]; then
+            echo -e "  ${RED}删除:${NC} $dir"
+            remove_path_on_demand_sudo "$dir" "$os" "$arch"
+        fi
+    done
+
+    # 3. 清理 $prefix/opt 中仅指向 Homebrew Cellar 的符号链接，保留用户的其他 opt 内容
+    if [[ -d "$prefix/opt" && ! -L "$prefix/opt" ]]; then
+        while IFS= read -r -d '' entry; do
+            link_target="$(readlink "$entry" 2>/dev/null || true)"
+            case "$link_target" in
+                ../Cellar/* | "$prefix/Cellar/"*)
+                    remove_file_on_demand_sudo "$entry" "$os" "$arch"
+                    ;;
+            esac
+        done < <(find "$prefix/opt" -mindepth 1 -maxdepth 1 -type l -print0 2>/dev/null || true)
+    fi
+
+    # 4. 自底向上仅清理已变空的 Homebrew 标准子目录
+    local empty_candidates=(
+        "$prefix/etc/bash_completion.d"
+        "$prefix/share/doc"
+        "$prefix/share/man/man1"
+        "$prefix/share/man"
+        "$prefix/share/zsh/site-functions"
+        "$prefix/share/zsh"
+        "$prefix/Library"
+        "$prefix/Frameworks"
+        "$prefix/bin"
+        "$prefix/sbin"
+        "$prefix/etc"
+        "$prefix/include"
+        "$prefix/lib"
+        "$prefix/opt"
+        "$prefix/share"
+        "$prefix/var"
+    )
+    for dir in "${empty_candidates[@]}"; do
+        rmdir_if_empty_on_demand_sudo "$dir" "$os" "$arch" || true
+    done
+
+    # 5. 仅当自定义目录彻底为空时才移除该目录本身，否则保留并提示用户
+    if rmdir_if_empty_on_demand_sudo "$prefix" "$os" "$arch"; then
+        echo -e "  ${RED}删除空目录:${NC} $prefix"
+    elif [[ -d "$prefix" ]]; then
+        warn "自定义目录 $prefix 中仍存在非 Homebrew 文件，已保留该目录未整目录删除；如确认不再需要，请手动检查并清理。"
+    fi
+}
+
 # ========== 卸载功能 ==========
 uninstall_homebrew() {
     local arch="$1"
@@ -1167,7 +1314,11 @@ uninstall_homebrew() {
     echo -e "${BOLD}${YELLOW}⚠️  此操作将执行以下步骤:${NC}"
     echo -e "  1. 卸载所有已安装的 Cask 应用"
     echo -e "  2. 卸载所有已安装的 Formula 软件包"
-    echo -e "  3. 删除 Homebrew 安装目录 ($prefix)"
+    if [[ "$prefix" == "/usr/local" || "$prefix" != "$default_prefix" ]]; then
+        echo -e "  3. 仅清理 $prefix 中的 Homebrew 文件（若目录含其他文件将保留该目录）"
+    else
+        echo -e "  3. 删除 Homebrew 安装目录 ($prefix)"
+    fi
     echo -e "  4. 清理相关缓存目录"
     echo -e "  5. 清理 Shell 配置文件中的 Homebrew 环境变量"
     echo ""
@@ -1238,11 +1389,14 @@ uninstall_homebrew() {
             "$prefix/var/homebrew"
             "$prefix/opt"
         )
-    else
-        # 独立 Homebrew 目录（/home/linuxbrew/.linuxbrew、/opt/homebrew 或自定义 --path 目录）
+    elif [[ "$prefix" == "$default_prefix" ]]; then
+        # 官方平台独立默认目录（/home/linuxbrew/.linuxbrew 或 /opt/homebrew）
         homebrew_dirs=(
             "$prefix"
         )
+    else
+        # 自定义 --path 或非默认旧路径：仅精确移除 Homebrew 文件，绝不盲目整目录 rm -rf
+        remove_custom_prefix_homebrew "$prefix" "$os" "$arch"
     fi
 
     # 通用缓存目录
@@ -1296,7 +1450,7 @@ uninstall_homebrew() {
 # ========== 主流程 ==========
 show_usage() {
     echo "用法: install.sh [选项]"
-    echo "  -p, --path <目录>  指定 Homebrew 安装目录（新安装要求绝对路径且字节长度不超过平台默认路径；个人可写目录免 sudo）"
+    echo "  -p, --path <目录>  指定 Homebrew 安装目录（新安装要求目录不存在或为空、绝对路径且字节长度不超过平台默认路径；个人可写目录免 sudo）"
     echo "  --configure        仅为已有 Homebrew 配置镜像（选择 4 恢复官方源），不安装或升级 Homebrew"
     echo "  --uninstall, -u    卸载 Homebrew，并备份/清理本脚本管理的配置"
     echo "  --help, -h         显示此帮助信息"
