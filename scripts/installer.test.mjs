@@ -841,12 +841,16 @@ esac
       f.put(join(mixedMac, 'personal/secret.txt'), 'do not delete\n');
       f.put(join(mixedMac, 'etc/homebrew/brew.env'), 'HOMEBREW_API_DOMAIN=https://example.test\n');
 
+      const realGitBin = join(realRoot, 'real-git-bin');
+      mkdirSync(realGitBin, { recursive: true });
+      symlinkSync('/usr/bin/git', join(realGitBin, 'git'));
+
       const uninstallAutoMac = f.run(`
 get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
 detect_os() { echo macos; }
 detect_arch() { echo arm64; }
-PATH="$MIXED_MAC/bin:/usr/bin:/bin:/usr/sbin:/sbin" main --uninstall <<<'yes'
-`, { DEFAULT_LONG: defaultLong, MIXED_MAC: mixedMac, HOMEBREW_NO_SUDO: '1' });
+PATH="$MIXED_MAC/bin:$REAL_GIT_BIN:$PATH" main --uninstall <<<'yes'
+`, { DEFAULT_LONG: defaultLong, MIXED_MAC: mixedMac, REAL_GIT_BIN: realGitBin, HOMEBREW_NO_SUDO: '1' });
       ok(uninstallAutoMac);
       assert.equal(existsSync(join(mixedMac, '.git')), false);
       assert.equal(existsSync(join(mixedMac, 'bin/brew')), false);
