@@ -5,7 +5,9 @@
 ## ✨ 功能特性
 
 - 🪞 **镜像源可选** — 支持中科大 USTC、阿里云 Aliyun、清华 TUNA、官方源四选一
-- 🖥️ **平台检查** — 区分 Apple Silicon、Intel 与 Linux；提示 Homebrew 7 的系统支持限制
+- 🔐 **按需调用 sudo** — 目标目录已归当前用户且可写时免提权，消除无条件强制 `sudo`；支持 `HOMEBREW_NO_SUDO=1`
+- 📂 **自定义路径安装** — 对齐 Homebrew 7 官方 `-p` / `--path <目录>` 参数，支持个人目录免 `sudo` 安装、换源与卸载
+- 🖥️ **平台检查** — 区分 Apple Silicon、Intel 与 Linux；提示 Homebrew 7 的系统支持限制与路径字节上限
 - 🐚 **多 Shell 支持** — 自动适配 Zsh（默认）/ Bash，写入对应配置文件
 - 🔍 **智能检测** — 自动检测系统架构、前置依赖（git、curl 等）
 - 🔄 **已有安装换源** — `--configure` 只配置已有 Homebrew，不重复走完整安装前置检查
@@ -30,7 +32,7 @@ Linux：
 /bin/bash -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)"
 ```
 
-请使用管理 Homebrew 的普通用户运行，不要在命令前加 `sudo`；安装、换源和卸载均会在任何改动前拒绝 root 运行，需要管理员权限时脚本会单独提示。
+请使用管理 Homebrew 的普通用户运行，不要在命令前加 `sudo`；安装、换源和卸载均会在任何改动前拒绝 root 运行。脚本采用**按需调用 `sudo`** 策略：仅当目标目录需要提权创建或调整属主时才会请求管理员权限；若目录已由管理员预先创建并赋权给当前账号，或通过 `--path` 指定了个人可写目录，则全程不会调用 `sudo`。
 
 Homebrew 7 不再支持 macOS 10.15 及以下，脚本会阻止新安装；macOS 11–14 可能仍能运行，但已不受官方支持，安装或升级软件可能失败，建议先升级至 macOS 15 或更新版本。Intel Mac 已进入 Tier 3，不保证提供新的预编译包。BrewUI 需要 macOS 26 或更高版本，不能把命令行 Homebrew 的支持范围等同于桌面端。参见 [系统要求](https://docs.brew.sh/Installation) 和 [Homebrew 7 发布说明](https://brew.sh/2026/09/13/homebrew-7.0.0/)。
 
@@ -42,6 +44,24 @@ Homebrew 7 不再支持 macOS 10.15 及以下，脚本会阻止新安装；macOS
 curl -fsSL -o install.sh https://brew-cn.mintimate.cn/install
 /bin/zsh install.sh
 ```
+
+### 无 sudo 权限 / 自定义路径安装（`-p` / `--path`）
+
+对齐 Homebrew 7 官方安装器能力，支持通过 `-p <目录>` 或 `--path <目录>` 指定绝对安装路径（适用于实验室、高校或共享 Linux 服务器等无 `sudo` 权限环境）：
+
+Linux（个人目录免 `sudo`）：
+
+```bash
+/bin/bash -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --path "$HOME/.brew"
+```
+
+macOS（自定义短路径）：
+
+```zsh
+/bin/zsh -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --path /opt/brew
+```
+
+> **注意路径字节长度上限**：Homebrew 7 要求**新安装**的自定义前缀 UTF-8 字节长度不能超过当前平台默认前缀（Linux `26` 字节、macOS Apple Silicon `13` 字节、macOS Intel `10` 字节），否则预编译二进制包（Bottles）无法重定位并会退化为 Tier 3 源码编译。脚本会在安装前自动校验路径长度与系统保留目录边界；已有自定义目录执行 `--configure --path <目录>` 或 `--uninstall --path <目录>` 时不受新安装长度限制。
 
 ### 已有 Homebrew，仅配置镜像
 
@@ -57,7 +77,7 @@ Linux：
 /bin/bash -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --configure
 ```
 
-该模式要求本机已经安装 Homebrew；未找到时会退出，不会开始新安装。选择镜像前会显示当前版本、安装路径，并说明本次只调整镜像配置，不升级 Homebrew 或已安装的软件。不带参数运行时，还会先询问是否继续配置镜像，输入 `n` 即可退出。按提示选择镜像源，脚本备份并迁移旧镜像配置，保留无关设置。如果发现无法安全迁移的配置，会说明冲突位置，处理后可重新运行。换源允许已有旧版 Homebrew；版本无法识别时会明确提示，读取版本命令失败时则在修改配置前退出。需要升级时，先确认系统兼容，再重新打开终端运行 `brew update`。
+该模式要求本机已经安装 Homebrew（若安装在未加入 `PATH` 的自定义目录，可追加 `--path <目录>` 指定）；未找到时会退出，不会开始新安装。选择镜像前会显示当前版本、安装路径，并说明本次只调整镜像配置，不升级 Homebrew 或已安装的软件。不带参数运行时，还会先询问是否继续配置镜像，输入 `n` 即可退出。按提示选择镜像源，脚本备份并迁移旧镜像配置，保留无关设置。如果发现无法安全迁移的配置，会说明冲突位置，处理后可重新运行。换源允许已有旧版 Homebrew；版本无法识别时会明确提示，读取版本命令失败时则在修改配置前退出。需要升级时，先确认系统兼容，再重新打开终端运行 `brew update`。
 
 ### 使用官方桌面端 BrewUI
 
@@ -87,7 +107,7 @@ cd homebrew-cn
 /bin/zsh -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --uninstall
 ```
 
-本地执行：
+本地执行（自定义目录可追加 `--path <目录>`）：
 
 ```zsh
 /bin/zsh install.sh --uninstall
@@ -196,11 +216,13 @@ USTC 已停止提供 `homebrew-core.git` / `homebrew-cask.git` 镜像，常规�
 
 ## 📍 安装路径
 
-| 架构 | 安装路径 |
-|------|----------|
-| Apple Silicon | `/opt/homebrew` |
-| Intel (x86_64) | `/usr/local` |
-| Linux | `/home/linuxbrew/.linuxbrew` |
+| 架构 | 默认安装路径 | 自定义 `--path` 字节上限 |
+|------|--------------|--------------------------|
+| Apple Silicon | `/opt/homebrew` | `13` 字节（如 `/opt/brew`） |
+| Intel (x86_64) | `/usr/local` | `10` 字节（如 `/opt/brew`） |
+| Linux | `/home/linuxbrew/.linuxbrew` | `26` 字节（如 `"$HOME/.brew"`） |
+
+可通过 `-p <目录>` / `--path <目录>` 指定自定义绝对路径；当目标目录对当前普通用户已可写时全程免 `sudo`。
 
 ## 🔄 切换回官方源
 
@@ -229,6 +251,10 @@ A: 使用 `--configure`，选择新的镜像源即可。旧版本用户也可通
 ### Q: 终端已经换源，BrewUI 还是下载慢
 
 A: 检查是否仍只在 `.zshrc` 中设置镜像。使用配置模式完成迁移后，重启 BrewUI 并查看 Configuration。如果配置一致，再确认下载慢发生在 API、Bottle 还是具体应用的下载地址；云端 Git 镜像检测不能覆盖所有这些环节。
+
+### Q: 没有 sudo 权限（如实验室或共享 Linux 服务器）如何安装？
+
+A: 脚本仅在目标目录权限不足时按需调用 `sudo`。无管理员权限时，可在安装命令末尾追加 `-- --path "$HOME/.brew"` 安装到个人主目录下的短路径（Linux 展开后路径不超过 `26` 字节即可继续使用 Bottles 预编译包）；也可以请管理员预先创建目标目录并 `chown` 给当前账号后再运行默认安装命令。
 
 ### Q: macOS 提示需要安装 Xcode Command Line Tools
 
