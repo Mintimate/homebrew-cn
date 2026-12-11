@@ -4,7 +4,7 @@ import { getClientScript } from './client-script.js';
 import { getEnvDetails } from './faq.js';
 import { getFeatures, getQuickHelp, getStepsAndMirrors, getVideoCard } from './features.js';
 import { getFooter } from './footer.js';
-import { getHero } from './hero.js';
+import { getHero, getMotionOverlays, getSiteHeader } from './hero.js';
 import { getOnboardingPanel } from './onboarding.js';
 import { getStatsCard } from './stats-card.js';
 import { getStyles } from './styles.js';
@@ -26,7 +26,7 @@ function renderUmamiScript(scriptUrl, websiteId) {
   return `\n    <script defer src="${src}" data-website-id="${id}"></script>`;
 }
 
-// 沿用生产站工作区结构，将 V7 引导融合到安装面板。
+// 首屏聚焦安装命令工作区，向下滑动展开数据、教程与明细。
 export function renderPage({ umamiScriptUrl, umamiWebsiteId } = {}) {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -60,37 +60,49 @@ ${getStyles()}
     <script id="adsense-loader" async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8322854923336162" crossorigin="anonymous" onerror="this.dataset.loadFailed='true'"></script>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" defer></script>${renderUmamiScript(umamiScriptUrl, umamiWebsiteId)}
 </head>
-<body>
+<body class="app-grid-background">
     <a class="skip-link" href="#main">跳到主要内容</a>
+    ${getMotionOverlays()}
+    ${getSiteHeader()}
     <div class="container">
-        ${getHero()}
         <main id="main">
-            <section class="terminal-dashboard" id="ai-chat-window" aria-label="安装与 AI 排障">
-    <div class="terminal-header">
-      <div class="terminal-identity" aria-hidden="true"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span></div>
-      <div class="terminal-tabs" role="tablist" aria-label="工作区">
-        <button id="tab-install" class="terminal-tab active" role="tab" aria-selected="true" aria-controls="panel-install" data-tab="install" onclick="switchTerminalTab('install')"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19h8"></path><path d="m4 17 6-6-6-6"></path></svg>安装</button>
-        <button id="tab-ai-chat" class="terminal-tab" role="tab" aria-selected="false" aria-controls="panel-ai-chat" tabindex="-1" data-tab="ai-chat" onclick="switchTerminalTab('ai-chat')"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"></path></svg>AI 排障</button>
-      </div>
-      <button id="workspace-expand" class="icon-btn" type="button" aria-label="展开工作区" aria-pressed="false" data-tooltip="展开工作区"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path><path d="M9 21H3v-6"></path></svg></button>
-    </div>
-    <div class="terminal-body">
-      ${getOnboardingPanel()}
-      ${getAiChatPanel()}
-    </div>
-  </section>
-            ${getAdvertisement()}
-            <section class="project-overview" id="project-overview" aria-label="项目数据与视频教程">
-                ${getStatsCard()}
-                ${getVideoCard()}
+            <section class="first-screen" aria-label="快捷安装工作区">
+                ${getHero()}
+                <section class="terminal-dashboard" id="ai-chat-window" aria-label="安装与 AI 排障">
+                    <div class="terminal-header">
+                        <div class="terminal-identity" aria-hidden="true"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span></div>
+                        <div class="terminal-tabs" role="tablist" aria-label="工作区">
+                            <button id="tab-install" class="terminal-tab active" role="tab" aria-selected="true" aria-controls="panel-install" data-tab="install" onclick="switchTerminalTab('install')"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19h8"></path><path d="m4 17 6-6-6-6"></path></svg>安装</button>
+                            <button id="tab-ai-chat" class="terminal-tab" role="tab" aria-selected="false" aria-controls="panel-ai-chat" tabindex="-1" data-tab="ai-chat" onclick="switchTerminalTab('ai-chat')"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"></path></svg>AI 排障</button>
+                        </div>
+                        <button id="workspace-expand" class="icon-btn" type="button" aria-label="展开工作区" aria-pressed="false" data-tooltip="展开工作区"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path><path d="M9 21H3v-6"></path></svg></button>
+                    </div>
+                    <div class="terminal-body">
+                        ${getOnboardingPanel()}
+                        ${getAiChatPanel()}
+                    </div>
+                </section>
+                <button type="button" id="scroll-cue" class="scroll-cue" aria-label="向下滑动查看明细与帮助">
+                    <span>下滑查看数据、教程与明细</span>
+                    <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
             </section>
-            ${getFeatures()}
-            ${getQuickHelp()}
-            <details class="support-details" id="installation-help">
-                <summary>镜像与配置参考 <svg class="icon disclosure-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></summary>
-                ${getStepsAndMirrors()}
-                ${getEnvDetails()}
-            </details>
+
+            <div class="details-section" id="details-section">
+                <div class="details-divider" aria-hidden="true"><span>更多信息与使用明细</span></div>
+                ${getAdvertisement()}
+                <section class="project-overview" id="project-overview" aria-label="项目数据与视频教程">
+                    ${getStatsCard()}
+                    ${getVideoCard()}
+                </section>
+                ${getFeatures()}
+                ${getQuickHelp()}
+                <details class="support-details" id="installation-help">
+                    <summary>镜像与配置参考 <svg class="icon disclosure-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></summary>
+                    ${getStepsAndMirrors()}
+                    ${getEnvDetails()}
+                </details>
+            </div>
         </main>
         ${getFooter()}
     </div>

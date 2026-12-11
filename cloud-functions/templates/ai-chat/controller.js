@@ -925,33 +925,33 @@ ${getRichCardsClientSource()}
                 shareWrapper.style.position = "absolute";
                 shareWrapper.style.left = "-9999px";
                 shareWrapper.style.width = "740px";
-                shareWrapper.style.background = isLight ? "#f6f7f8" : "#141517";
+                shareWrapper.style.background = isLight ? "#fbf8f3" : "#161412";
                 shareWrapper.style.padding = "36px";
                 shareWrapper.style.boxSizing = "border-box";
 
                 const exportStyle = document.createElement("style");
                 exportStyle.textContent = isLight
-                    ? ".share-export-light,.share-export-light *{opacity:1!important;text-shadow:none!important}.share-export-light .user-bubble{background:#fff0e8!important;border-color:#f0cbb8!important;color:#302d29!important}.share-export-light .agent-text-content,.share-export-light .tool-rich-card,.share-export-light .trace-panel{color:#302d29!important}.share-export-light .tool-rich-card{background:#ffffff!important;border-color:#e5ddd2!important}.share-export-light .code-snippet,.share-export-light .tool-command-box{background:#f2f4f5!important;border-color:#dce0e4!important}.share-export-light .message-metrics{color:#6b645c!important;border-top-color:#e5ddd2!important}"
-                    : ".share-export-dark,.share-export-dark *{opacity:1!important;text-shadow:none!important}.share-export-dark .user-bubble{background:#35271f!important;border-color:#5a3c2c!important;color:#f3eee7!important}.share-export-dark .agent-text-content,.share-export-dark .tool-rich-card,.share-export-dark .trace-panel{color:#f3eee7!important}.share-export-dark .tool-rich-card{background:#211e1b!important;border-color:#433c35!important}";
+                    ? ".share-export-light,.share-export-light *{opacity:1!important;text-shadow:none!important}.share-export-light .user-bubble{background:#fff1e6!important;border-color:#f0cbb8!important;color:#27231e!important}.share-export-light .agent-text-content,.share-export-light .tool-rich-card,.share-export-light .trace-panel{color:#27231e!important}.share-export-light .tool-rich-card{background:#ffffff!important;border-color:#e4dbd0!important}.share-export-light .code-snippet,.share-export-light .tool-command-box{background:#f5f0e8!important;border-color:#e4dbd0!important}.share-export-light .message-metrics{color:#6c6359!important;border-top-color:#e4dbd0!important}"
+                    : ".share-export-dark,.share-export-dark *{opacity:1!important;text-shadow:none!important}.share-export-dark .user-bubble{background:#33241a!important;border-color:#5a3c2c!important;color:#f4efe8!important}.share-export-dark .agent-text-content,.share-export-dark .tool-rich-card,.share-export-dark .trace-panel{color:#f4efe8!important}.share-export-dark .tool-rich-card{background:#1e1b18!important;border-color:#3a332c!important}.share-export-dark .code-snippet,.share-export-dark .tool-command-box{background:#141210!important;border-color:#3a332c!important}";
                 shareWrapper.appendChild(exportStyle);
 
                 const terminalCard = document.createElement("div");
-                terminalCard.style.background = isLight ? "#ffffff" : "#1c1917";
-                terminalCard.style.border = isLight ? "1px solid #e5ddd2" : "1px solid #433c35";
+                terminalCard.style.background = isLight ? "#ffffff" : "#1e1b18";
+                terminalCard.style.border = isLight ? "1px solid #e4dbd0" : "1px solid #3a332c";
                 terminalCard.style.borderRadius = "14px";
-                terminalCard.style.boxShadow = isLight ? "0 24px 60px rgba(0,0,0,0.06)" : "0 24px 60px rgba(0,0,0,0.5)";
+                terminalCard.style.boxShadow = isLight ? "0 24px 60px rgba(39,35,30,0.08)" : "0 24px 60px rgba(0,0,0,0.55)";
                 terminalCard.style.overflow = "hidden";
                 terminalCard.style.display = "flex";
                 terminalCard.style.flexDirection = "column";
 
                 const header = document.createElement("div");
-                header.style.background = isLight ? "#f4efe8" : "#2b2723";
-                header.style.borderBottom = isLight ? "1px solid #e5ddd2" : "1px solid #433c35";
+                header.style.background = isLight ? "#f3ede4" : "#28231f";
+                header.style.borderBottom = isLight ? "1px solid #e4dbd0" : "1px solid #3a332c";
                 header.style.padding = "14px 24px";
                 header.style.display = "flex";
                 header.style.alignItems = "center";
-                const headerTextColor = isLight ? "#302d29" : "#f3eee7";
-                header.innerHTML = '<div style="display:flex;gap:6px"><span style="width:10px;height:10px;background:#df6a61;border-radius:50%"></span><span style="width:10px;height:10px;background:#d7b359;border-radius:50%"></span><span style="width:10px;height:10px;background:#6aac81;border-radius:50%"></span></div><div style="margin:0 auto;color:' + headerTextColor + ';font-size:0.85rem;font-family:var(--font-mono);font-weight:700">brew-ai @ homebrew-cn</div>';
+                const headerTextColor = isLight ? "#27231e" : "#f4efe8";
+                header.innerHTML = '<div style="display:flex;gap:6px"><span style="width:10px;height:10px;background:#e1695f;border-radius:50%"></span><span style="width:10px;height:10px;background:#deb54f;border-radius:50%"></span><span style="width:10px;height:10px;background:#5eb07b;border-radius:50%"></span></div><div style="margin:0 auto;color:' + headerTextColor + ';font-size:0.85rem;font-family:var(--font-mono);font-weight:700">brew-ai @ homebrew-cn</div>';
                 terminalCard.appendChild(header);
 
                 const messagesClone = messagesContainer.cloneNode(true);
@@ -975,14 +975,14 @@ ${getRichCardsClientSource()}
                 terminalCard.appendChild(messagesClone);
 
                 const footer = document.createElement("div");
-                footer.style.background = isLight ? "#f4efe8" : "#2b2723";
-                footer.style.borderTop = isLight ? "1px solid #e5ddd2" : "1px solid #433c35";
+                footer.style.background = isLight ? "#f3ede4" : "#28231f";
+                footer.style.borderTop = isLight ? "1px solid #e4dbd0" : "1px solid #3a332c";
                 footer.style.padding = "18px 28px";
                 footer.style.display = "flex";
                 footer.style.justifyContent = "space-between";
                 footer.style.alignItems = "center";
-                const titleColor = isLight ? "#302d29" : "#f3eee7";
-                const subColor = isLight ? "#6b645c" : "#b9afa4";
+                const titleColor = isLight ? "#27231e" : "#f4efe8";
+                const subColor = isLight ? "#6c6359" : "#aba094";
                 footer.innerHTML = '<div style="display:flex;align-items:center;gap:12px"><span style="font-size:1.5rem">🍺</span><div style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:700;font-size:0.85rem;color:' + titleColor + '">Homebrew CN 智能助手</span><span style="font-size:0.72rem;color:' + subColor + '">极速安装 · 镜像检测 · 环境诊断</span></div></div><div style="font-family:var(--font-mono);font-weight:700;font-size:0.85rem;color:var(--accent)">brew-cn.mintimate.cn</div>';
                 terminalCard.appendChild(footer);
 
@@ -990,7 +990,7 @@ ${getRichCardsClientSource()}
                 document.body.appendChild(shareWrapper);
 
                 const canvas = await html2canvas(shareWrapper, {
-                    backgroundColor: isLight ? "#f6f7f8" : "#141517",
+                    backgroundColor: isLight ? "#fbf8f3" : "#161412",
                     scale: 2,
                     useCORS: true,
                     logging: false

@@ -158,6 +158,7 @@ export function getAiChatStyles() {
       box-shadow:
         0 10px 24px -10px color-mix(in srgb, var(--accent) 28%, transparent),
         inset 0 1px 0 rgba(255, 255, 255, .35);
+      animation: panel-enter .32s var(--ease-out) backwards;
     }
     :root[data-theme="dark"] .chat-empty-emblem {
       box-shadow:
@@ -170,6 +171,7 @@ export function getAiChatStyles() {
       font-weight: 680;
       letter-spacing: -.015em;
       color: var(--text);
+      animation: panel-enter .34s var(--ease-out) 40ms backwards;
     }
     .chat-empty-desc {
       margin-top: 6px;
@@ -178,6 +180,7 @@ export function getAiChatStyles() {
       line-height: 1.65;
       color: var(--text-muted);
       text-wrap: balance;
+      animation: panel-enter .36s var(--ease-out) 70ms backwards;
     }
     .chat-quick-flags {
       display: grid;
@@ -185,6 +188,7 @@ export function getAiChatStyles() {
       gap: 10px;
       width: 100%;
       margin-top: 22px;
+      animation: panel-enter .38s var(--ease-out) 100ms backwards;
     }
     .flag-btn {
       display: flex;
@@ -203,6 +207,7 @@ export function getAiChatStyles() {
       text-align: left;
       transition: border-color .18s ease, background-color .18s ease, transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .18s ease;
     }
+    .flag-btn:active:not(:disabled) { transform: translateY(0) scale(.985); }
     .flag-main {
       display: inline-flex;
       align-items: center;
@@ -219,8 +224,8 @@ export function getAiChatStyles() {
     .flag-btn:hover:not(:disabled) {
       border-color: color-mix(in srgb, var(--accent) 46%, transparent);
       background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
-      transform: translateY(-1px);
-      box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent) 24%, transparent);
+      transform: translateY(-1.5px);
+      box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--accent) 26%, transparent);
     }
     .flag-btn:hover:not(:disabled) .suggestion-arrow {
       color: var(--accent);
@@ -233,6 +238,7 @@ export function getAiChatStyles() {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
       margin-top: 10px;
+      animation: panel-enter .4s var(--ease-out) 135ms backwards;
     }
     .help-scenario {
       align-items: flex-start;
@@ -646,6 +652,7 @@ export function getAiChatStyles() {
       border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
       border-radius: 12px;
       background: color-mix(in srgb, var(--surface-muted) 42%, transparent);
+      animation: disclosure-open .2s var(--ease-out);
     }
     .trace-panel.has-reasoning { width: 100%; }
     .trace-timeline {
@@ -770,6 +777,7 @@ export function getAiChatStyles() {
       background: color-mix(in srgb, var(--surface-muted) 26%, var(--surface));
       overflow: hidden;
       min-width: 0;
+      animation: panel-enter .24s var(--ease-out);
     }
     .tool-rich-card-head {
       display: flex;

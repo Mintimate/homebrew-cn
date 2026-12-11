@@ -18,7 +18,7 @@ function command(id, label, value, shell, primary = true) {
 function management(os, shell) {
   return `<details class="uninstall-details management-details">
     <summary>${trashIcon}卸载 Homebrew${chevronIcon}</summary>
-    <p class="danger-note">将移除 Homebrew 及已安装的软件包。仅需换源时，请使用「配置镜像」；自定义目录安装可追加 <code>--path &lt;目录&gt;</code>，脚本会要求确认后再执行。</p>
+    <p class="danger-note">将移除 Homebrew 及已安装的软件包。仅需换源时，请使用「配置镜像」；自定义目录安装可追加 <code>--path &lt;目录&gt;</code>，卸载自定义路径时仅清理 Homebrew 文件（若含其他文件将保留目录）。</p>
     ${command('uninstall-command-' + os, '卸载命令', `/bin/${shell} -c "$(curl -fsSL ${installUrl})" -- --uninstall`, shell, false)}
   </details>`;
 }
@@ -29,8 +29,8 @@ function platformPanel(os, shell) {
     ? command('custom-install-command-macos', '自定义短路径安装', `/bin/zsh -c "$(curl -fsSL ${installUrl})" -- --path /opt/brew`, shell, false)
     : command('custom-install-command-linux', '免 sudo 自定义路径安装', `/bin/bash -c "$(curl -fsSL ${installUrl})" -- --path "$HOME/.brew"`, shell, false);
   const customPathCopy = isMac
-    ? '目标目录已归当前账号且可写时免 <code>sudo</code>。也支持 <code>-p / --path</code> 指定安装目录；Homebrew 7 要求新安装路径 UTF-8 字节长度不超过默认前缀（Apple Silicon <code>13</code> 字节、Intel <code>10</code> 字节），否则预编译包（bottles）会退化为源码编译：'
-    : '无管理员权限（如共享服务器）可通过 <code>-p / --path</code> 安装到个人可写目录，全程免 <code>sudo</code>。Homebrew 7 要求新安装路径 UTF-8 字节长度不超过默认路径（<code>26</code> 字节），以保证预编译包（bottles）正常重定位：';
+    ? '目标目录已归当前账号且可写时免 <code>sudo</code>。也支持 <code>-p / --path</code> 指定不存在或为空的专用目录（已有安装请改用 <code>--configure</code>）；Homebrew 7 要求新安装路径 UTF-8 字节长度不超过默认前缀（Apple Silicon <code>13</code> 字节、Intel <code>10</code> 字节），否则预编译包（bottles）会退化为源码编译：'
+    : '无管理员权限（如共享服务器）可通过 <code>-p / --path</code> 安装到不存在或为空的个人可写目录，全程免 <code>sudo</code>（已有安装请改用 <code>--configure</code>）。Homebrew 7 要求新安装路径 UTF-8 字节长度不超过默认路径（<code>26</code> 字节），以保证预编译包（bottles）正常重定位：';
   return `<div class="os-panel" id="os-${os}" role="tabpanel" aria-labelledby="os-tab-${os}"${isMac ? '' : ' hidden'}>
     <div class="onboarding-content" data-onboarding-panel="install">
       ${command('install-command-' + os, '安装命令', `/bin/${shell} -c "$(curl -fsSL ${installUrl})"`, shell)}
@@ -75,7 +75,9 @@ export function getOnboardingPanel() {
         <button type="button" class="onboarding-task" data-onboarding-task="desktop" aria-pressed="false" onclick="switchOnboardingTask('desktop')">桌面版</button>
       </div>
     </div>
-    ${platformPanel('macos', 'zsh')}
-    ${platformPanel('linux', 'bash')}
+    <div class="os-panel-stage" id="os-panel-stage">
+      ${platformPanel('macos', 'zsh')}
+      ${platformPanel('linux', 'bash')}
+    </div>
   </div>`;
 }

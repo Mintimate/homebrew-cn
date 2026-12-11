@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, existsSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, existsSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -707,7 +707,7 @@ main --configure --path "$MISSING_CUSTOM"
     assert.match(missingCustom.stdout, /不会安装/);
     assert.equal(existsSync(customMac), false);
 
-    // 4. --uninstall --path removes custom directory without sudo and cleans shell profile
+    // 4. --uninstall --path removes clean custom directory without sudo and cleans shell profile
     const uninstallRes = f.run(`
 detect_os() { echo linux; }
 detect_arch() { echo x86_64; }
@@ -716,6 +716,146 @@ main --uninstall --path "$CUSTOM_LINUX" <<<'yes'
     ok(uninstallRes);
     assert.doesNotMatch(f.calls(), /^sudo /m);
     assert.equal(existsSync(customLinux), false);
+  });
+
+  test(`${label}: custom --path rejects non-empty targets on fresh install while preserving existing --configure and non-Homebrew files on uninstall`, (t) => {
+    const f = fixture(t, shell);
+    const realRoot = realpathSync(f.root);
+    const defaultLong = join(realRoot, 'platform-default-homebrew-prefix-dir-long-cap');
+
+    // 1. Fresh install rejects non-empty dir (normal file, hidden file), regular file, and symlink without touching them
+    const nonEmpty = join(realRoot, 'used');
+    const hiddenOnly = join(realRoot, 'dot');
+    const regularFile = join(realRoot, 'file');
+    const symlinkTarget = join(realRoot, 'empty-real');
+    const symlinkPath = join(realRoot, 'link');
+    f.put(join(nonEmpty, 'notes.txt'), 'keep me\n');
+    f.put(join(hiddenOnly, '.env'), 'SECRET=1\n');
+    f.put(regularFile, 'not a dir\n');
+    mkdirSync(symlinkTarget, { recursive: true });
+    symlinkSync(symlinkTarget, symlinkPath);
+
+    for (const [badPath, pattern] of [
+      [nonEmpty, /非空/],
+      [hiddenOnly, /非空/],
+      [regularFile, /不是目录/],
+      [symlinkPath, /符号链接/],
+    ]) {
+      const res = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
+detect_os() { echo linux; }
+detect_arch() { echo x86_64; }
+main --path "$BAD_DIR" <<<'1'
+`, { DEFAULT_LONG: defaultLong, BAD_DIR: badPath, OSTYPE: 'linux-gnu' });
+      assert.equal(res.status, 1, `expected rejection for ${badPath}`);
+      assert.match(res.stdout, pattern);
+    }
+    assert.equal(f.contents(join(nonEmpty, 'notes.txt')), 'keep me\n');
+    assert.equal(f.contents(join(hiddenOnly, '.env')), 'SECRET=1\n');
+    assert.equal(f.calls(), '');
+
+    // 2. Fresh install allows an existing EMPTY custom directory
+    const emptyDir = join(realRoot, 'emp');
+    mkdirSync(emptyDir, { recursive: true });
+    const allowEmpty = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
+validate_custom_prefix "$EMPTY_DIR" x86_64 linux new && printf '%s\\n' "$RESOLVED_CUSTOM_PREFIX"
+`, { DEFAULT_LONG: defaultLong, EMPTY_DIR: emptyDir });
+    ok(allowEmpty);
+    assert.equal(allowEmpty.stdout.trim(), emptyDir);
+
+    // 3. Existing custom install sharing a directory with user files still supports --configure,
+    //    and --uninstall removes ONLY Homebrew files while keeping user files and the directory intact.
+    const mixedLinux = join(realRoot, 'mix-l');
+    f.put(join(mixedLinux, 'notes.txt'), 'important user notes\n');
+    f.put(join(mixedLinux, 'bin/my-tool'), '#!/bin/sh\necho hi\n', true);
+    f.put(join(mixedLinux, 'etc/my.conf'), 'key=val\n');
+    f.put(join(mixedLinux, 'opt/my-app/run.sh'), 'echo app\n');
+    f.put(join(mixedLinux, 'Homebrew/.git/HEAD'), 'ref: refs/heads/main\n');
+    f.put(join(mixedLinux, 'Homebrew/bin/brew'), `#!/bin/bash
+SELF_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
+case "$1" in
+  --prefix) printf '%s\\n' "$SELF_DIR" ;;
+  --repo) printf '%s\\n' "$SELF_DIR/Homebrew" ;;
+  --version) printf 'Homebrew 7.1.0\\n' ;;
+  list|cleanup) exit 0 ;;
+  *) exit 0 ;;
+esac
+`, true);
+    symlinkSync('../Homebrew/bin/brew', join(mixedLinux, 'bin/brew'));
+    mkdirSync(join(mixedLinux, 'Cellar/jq/1.7'), { recursive: true });
+    symlinkSync('../Cellar/jq/1.7', join(mixedLinux, 'opt/jq'));
+
+    // --configure still works on this existing mixed custom install
+    const cfgMixed = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
+detect_os() { echo linux; }
+detect_arch() { echo x86_64; }
+main --configure --path "$MIXED" <<<'1'
+`, { DEFAULT_LONG: defaultLong, MIXED: mixedLinux, OSTYPE: 'linux-gnu' });
+    ok(cfgMixed);
+    assert.match(f.contents(join(mixedLinux, 'etc/homebrew/brew.env')), /mirrors\.ustc\.edu\.cn/);
+
+    // --uninstall on mixed custom dir removes Homebrew files & Cellar symlink, preserves all user files
+    const uninstallMixed = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
+detect_os() { echo linux; }
+detect_arch() { echo x86_64; }
+main --uninstall --path "$MIXED" <<<'yes'
+`, { DEFAULT_LONG: defaultLong, MIXED: mixedLinux, HOMEBREW_NO_SUDO: '1', OSTYPE: 'linux-gnu' });
+    ok(uninstallMixed);
+    assert.match(uninstallMixed.stdout, /仅清理 .* 中的 Homebrew 文件/);
+    assert.match(uninstallMixed.stdout, /保留该目录未整目录删除/);
+    assert.equal(existsSync(join(mixedLinux, 'Homebrew')), false);
+    assert.equal(existsSync(join(mixedLinux, 'Cellar')), false);
+    assert.equal(existsSync(join(mixedLinux, 'bin/brew')), false);
+    assert.equal(existsSync(join(mixedLinux, 'etc/homebrew')), false);
+    assert.equal(existsSync(join(mixedLinux, 'opt/jq')), false);
+    assert.equal(existsSync(mixedLinux), true);
+    assert.equal(f.contents(join(mixedLinux, 'notes.txt')), 'important user notes\n');
+    assert.equal(f.contents(join(mixedLinux, 'bin/my-tool')), '#!/bin/sh\necho hi\n');
+    assert.equal(f.contents(join(mixedLinux, 'etc/my.conf')), 'key=val\n');
+    assert.equal(f.contents(join(mixedLinux, 'opt/my-app/run.sh')), 'echo app\n');
+
+    // 4. macOS real-git mixed custom prefix (HOMEBREW_REPOSITORY == $prefix) discovered via PATH (without --path):
+    //    only removes git-tracked Homebrew files + .git + Homebrew subdirs, preserving untracked user files
+    const mixedMac = join(realRoot, 'mix-m');
+    mkdirSync(join(mixedMac, 'bin'), { recursive: true });
+    f.put(join(mixedMac, 'bin/brew'), `#!/bin/bash
+SELF_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
+case "$1" in
+  --prefix|--repo) printf '%s\\n' "$SELF_DIR" ;;
+  --version) printf 'Homebrew 7.1.0\\n' ;;
+  list|cleanup) exit 0 ;;
+  *) exit 0 ;;
+esac
+`, true);
+    f.put(join(mixedMac, 'Library/Homebrew/brew.sh'), '# brew core\n');
+    f.put(join(mixedMac, 'README.md'), '# Homebrew\n');
+    const gitInit = spawnSync('/usr/bin/git', ['-C', mixedMac, 'init', '-q'], { encoding: 'utf8' });
+    if (gitInit.status === 0) {
+      spawnSync('/usr/bin/git', ['-C', mixedMac, 'config', 'user.email', 'test@example.com']);
+      spawnSync('/usr/bin/git', ['-C', mixedMac, 'config', 'user.name', 'Test']);
+      spawnSync('/usr/bin/git', ['-C', mixedMac, 'add', 'bin/brew', 'Library/Homebrew/brew.sh', 'README.md']);
+      spawnSync('/usr/bin/git', ['-C', mixedMac, 'commit', '-q', '-m', 'init']);
+      f.put(join(mixedMac, 'personal/secret.txt'), 'do not delete\n');
+      f.put(join(mixedMac, 'etc/homebrew/brew.env'), 'HOMEBREW_API_DOMAIN=https://example.test\n');
+
+      const uninstallAutoMac = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
+detect_os() { echo macos; }
+detect_arch() { echo arm64; }
+PATH="$MIXED_MAC/bin:/usr/bin:/bin:/usr/sbin:/sbin" main --uninstall <<<'yes'
+`, { DEFAULT_LONG: defaultLong, MIXED_MAC: mixedMac, HOMEBREW_NO_SUDO: '1' });
+      ok(uninstallAutoMac);
+      assert.equal(existsSync(join(mixedMac, '.git')), false);
+      assert.equal(existsSync(join(mixedMac, 'bin/brew')), false);
+      assert.equal(existsSync(join(mixedMac, 'README.md')), false);
+      assert.equal(existsSync(join(mixedMac, 'Library')), false);
+      assert.equal(existsSync(join(mixedMac, 'etc/homebrew')), false);
+      assert.equal(existsSync(mixedMac), true);
+      assert.equal(f.contents(join(mixedMac, 'personal/secret.txt')), 'do not delete\n');
+    }
   });
 }
 
