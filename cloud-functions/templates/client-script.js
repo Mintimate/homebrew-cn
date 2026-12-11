@@ -360,54 +360,6 @@ ${supportCode}
             }
         }
 
-        // Hero Favicon 品牌徽章互动（hover 旋轨回正 + 点击 Q 弹果冻动画）
-        const heroBrandBtn = document.getElementById('hero-brand-logo');
-        if (heroBrandBtn) {
-            const jelly = document.getElementById('hero-brand-jelly'), orbit = document.getElementById('hero-brand-orbit');
-            let raf = 0, last = 0, angle = 0, vel = 0, hover = false, settling = false, target = 0, jellyTimer;
-            const HOVER_SPEED = 165;
-            const paint = (deg) => { if (orbit) orbit.style.transform = deg ? 'rotate(' + deg.toFixed(3) + 'deg)' : ''; };
-            const reset = () => { angle = vel = 0; settling = false; paint(0); if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf); raf = last = 0; };
-            const step = (now) => {
-                const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
-                last = now;
-                if (hover) {
-                    settling = false;
-                    vel += (HOVER_SPEED - vel) * (1 - Math.exp(-9 * dt));
-                    angle += vel * dt;
-                } else {
-                    if (!settling) {
-                        settling = true;
-                        const rem = ((angle % 360) + 360) % 360;
-                        if (rem < 0.5 && Math.abs(vel) < 15) return reset();
-                        target = Math.ceil((angle + 8) / 360) * 360 + (vel > 240 ? 360 : 0);
-                    }
-                    const desired = Math.max(0, Math.min(Math.max(vel, HOVER_SPEED), (target - angle) * 5.2));
-                    vel += (desired - vel) * (1 - Math.exp(-8 * dt));
-                    angle += vel * dt;
-                    if ((target - angle <= 0.25 && vel <= 12) || angle >= target) return reset();
-                }
-                paint(angle);
-                raf = requestAnimationFrame(step);
-            };
-            const ensure = () => { if (!raf && typeof requestAnimationFrame === 'function') { last = 0; raf = requestAnimationFrame(step); } };
-            heroBrandBtn.addEventListener('mouseenter', () => { if (!mediaReducedMotion.matches) { hover = true; settling = false; ensure(); } });
-            heroBrandBtn.addEventListener('mouseleave', () => { hover = false; if (angle || vel) { settling = false; ensure(); } });
-            heroBrandBtn.addEventListener('click', () => {
-                if (mediaReducedMotion.matches) return;
-                if (jelly) {
-                    jelly.classList.remove('is-jelly-pop');
-                    if (typeof jelly.getBoundingClientRect === 'function') jelly.getBoundingClientRect();
-                    jelly.classList.add('is-jelly-pop');
-                    clearTimeout(jellyTimer);
-                    jellyTimer = setTimeout(() => jelly.classList.remove('is-jelly-pop'), 700);
-                }
-                settling = false;
-                vel = Math.max(vel + 180, 240);
-                ensure();
-            });
-        }
-
         // 首屏底部下滑查看明细提示
         const scrollCue = document.getElementById('scroll-cue'), detailsSection = document.getElementById('details-section');
         if (scrollCue && detailsSection) {

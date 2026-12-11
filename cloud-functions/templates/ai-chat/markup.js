@@ -3,15 +3,8 @@ import { getTroubleshootingGuide } from '../troubleshooting.js';
 const SUGGESTION_ARROW_SVG = `<svg class="suggestion-arrow" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>`;
 
 export function getBeerMugSvg(extraClass = '') {
-  const cls = ['icon', 'assistant-mark', extraClass].filter(Boolean).join(' ');
-  return `<svg class="${cls}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">`
-    + `<path d="M5.5 10.5 h9.5 v8.3 a1.7 1.7 0 0 1 -1.7 1.7 h-6.1 a1.7 1.7 0 0 1 -1.7 -1.7 z" fill="currentColor" fill-opacity="0.16" stroke="none"/>`
-    + `<path d="M5 10 v8.8 a2.2 2.2 0 0 0 2.2 2.2 h6.1 a2.2 2.2 0 0 0 2.2 -2.2 V10"/>`
-    + `<path d="M15.5 11.8 h2.2 a2.3 2.3 0 0 1 2.3 2.3 v1.8 a2.3 2.3 0 0 1 -2.3 2.3 h-2.2"/>`
-    + `<path d="M8.5 14 v4.2"/>`
-    + `<path d="M12 14 v4.2"/>`
-    + `<path d="M5 10 C3 10 2.8 6.8 5 6.4 C5.4 3.6 8.2 2.8 10.25 3.1 C12.4 2.8 15.1 3.7 15.5 6.4 C17.7 6.8 17.5 10 15.5 10 H9.6 C9.1 10 9 12 7.8 12 C6.6 12 6.5 10 6 10 Z" fill="currentColor" fill-opacity="0.22"/>`
-    + `</svg>`;
+  const cls = ['brand-favicon-img', 'assistant-mark', extraClass].filter(Boolean).join(' ');
+  return `<img class="${cls}" src="/favicon.svg" alt="" width="24" height="24" decoding="async">`;
 }
 
 export function getAiChatPanel() {

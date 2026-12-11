@@ -983,7 +983,7 @@ ${getRichCardsClientSource()}
                 footer.style.alignItems = "center";
                 const titleColor = isLight ? "#27231e" : "#f4efe8";
                 const subColor = isLight ? "#6c6359" : "#aba094";
-                footer.innerHTML = '<div style="display:flex;align-items:center;gap:12px"><span style="font-size:1.5rem">🍺</span><div style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:700;font-size:0.85rem;color:' + titleColor + '">Homebrew CN 智能助手</span><span style="font-size:0.72rem;color:' + subColor + '">极速安装 · 镜像检测 · 环境诊断</span></div></div><div style="font-family:var(--font-mono);font-weight:700;font-size:0.85rem;color:var(--accent)">brew-cn.mintimate.cn</div>';
+                footer.innerHTML = '<div style="display:flex;align-items:center;gap:12px"><img src="/favicon.svg" alt="" style="width:28px;height:28px;border-radius:50%;background:#242424;display:block;flex-shrink:0"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:700;font-size:0.85rem;color:' + titleColor + '">Homebrew CN 智能助手</span><span style="font-size:0.72rem;color:' + subColor + '">极速安装 · 镜像检测 · 环境诊断</span></div></div><div style="font-family:var(--font-mono);font-weight:700;font-size:0.85rem;color:var(--accent)">brew-cn.mintimate.cn</div>';
                 terminalCard.appendChild(footer);
 
                 shareWrapper.appendChild(terminalCard);

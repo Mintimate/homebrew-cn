@@ -4,9 +4,10 @@ export function getAiChatStyles() {
     .terminal-body:has(#panel-ai-chat.active) { padding: 14px 20px 18px; }
     .ai-chat-container {
       --chat-column: 760px;
-      --chat-height: clamp(470px, calc(100dvh - 360px), 860px);
+      --chat-height: calc(var(--workspace-body-h) - 32px);
       display: flex;
       flex-direction: column;
+      flex: 1;
       min-height: 0;
       height: var(--chat-height);
     }
@@ -115,7 +116,7 @@ export function getAiChatStyles() {
     .chat-messages::-webkit-scrollbar-thumb:hover {
       background: color-mix(in srgb, var(--text-muted) 42%, transparent);
     }
-    .chat-messages:has(.chat-empty:not([hidden])) { display: flex; flex: 1 0 auto; }
+    .chat-messages:has(.chat-empty:not([hidden])) { display: flex; flex: 1 0 auto; padding: 6px 4px 10px; }
 
     /* 居中阅读列约束：所有消息共享同一视觉中轴 */
     .chat-messages > .message,
@@ -136,7 +137,7 @@ export function getAiChatStyles() {
       width: 100%;
       max-width: 660px;
       margin: 0 auto;
-      padding: 16px 4px 20px;
+      padding: 4px 4px 6px;
       text-align: center;
     }
     .chat-empty > * { flex-shrink: 0; }
@@ -144,40 +145,38 @@ export function getAiChatStyles() {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 56px;
-      height: 56px;
-      margin-bottom: 14px;
-      border-radius: 17px;
-      border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-      background: linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--accent-soft) 95%, transparent),
-        color-mix(in srgb, var(--accent) 12%, var(--surface))
-      );
-      color: var(--accent);
+      width: 48px;
+      height: 48px;
+      padding: 3px;
+      margin-bottom: 10px;
+      border-radius: 50%;
+      border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
+      background: linear-gradient(150deg, var(--surface) 0%, color-mix(in srgb, var(--surface-muted) 72%, var(--surface)) 100%);
       box-shadow:
-        0 10px 24px -10px color-mix(in srgb, var(--accent) 28%, transparent),
-        inset 0 1px 0 rgba(255, 255, 255, .35);
+        0 8px 20px -10px rgba(84, 52, 24, .28),
+        0 1px 3px rgba(39, 35, 30, .08),
+        inset 0 1px 0 rgba(255, 255, 255, .9);
       animation: panel-enter .32s var(--ease-out) backwards;
     }
     :root[data-theme="dark"] .chat-empty-emblem {
+      background: linear-gradient(150deg, #2b2621 0%, #1d1a17 100%);
       box-shadow:
-        0 12px 26px -10px color-mix(in srgb, var(--accent) 30%, transparent),
-        inset 0 1px 0 rgba(255, 255, 255, .08);
+        0 10px 24px -10px rgba(0, 0, 0, .68),
+        inset 0 1px 0 rgba(255, 245, 232, .12);
     }
-    .empty-icon { width: 32px; height: 32px; }
+    .empty-icon { width: 100%; height: 100%; }
     .chat-empty h2 {
-      font-size: 1.25rem;
+      font-size: 1.18rem;
       font-weight: 680;
       letter-spacing: -.015em;
       color: var(--text);
       animation: panel-enter .34s var(--ease-out) 40ms backwards;
     }
     .chat-empty-desc {
-      margin-top: 6px;
+      margin-top: 4px;
       max-width: 480px;
-      font-size: 13.5px;
-      line-height: 1.65;
+      font-size: 13px;
+      line-height: 1.58;
       color: var(--text-muted);
       text-wrap: balance;
       animation: panel-enter .36s var(--ease-out) 70ms backwards;
@@ -185,9 +184,9 @@ export function getAiChatStyles() {
     .chat-quick-flags {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 8px;
       width: 100%;
-      margin-top: 22px;
+      margin-top: 14px;
       animation: panel-enter .38s var(--ease-out) 100ms backwards;
     }
     .flag-btn {
@@ -196,10 +195,10 @@ export function getAiChatStyles() {
       justify-content: space-between;
       gap: 10px;
       width: 100%;
-      padding: 11px 14px;
-      min-height: 44px;
+      padding: 9px 13px;
+      min-height: 40px;
       border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-      border-radius: 13px;
+      border-radius: 12px;
       background: color-mix(in srgb, var(--surface-muted) 42%, var(--surface));
       color: var(--text);
       font-size: 13.5px;
@@ -236,16 +235,16 @@ export function getAiChatStyles() {
       width: 100%;
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin-top: 10px;
+      gap: 8px;
+      margin-top: 8px;
       animation: panel-enter .4s var(--ease-out) 135ms backwards;
     }
     .help-scenario {
       align-items: flex-start;
       flex-direction: column;
       justify-content: space-between;
-      gap: 6px;
-      padding: 14px 15px;
+      gap: 5px;
+      padding: 11px 14px;
     }
     .help-scenario-head {
       display: inline-flex;
@@ -570,13 +569,15 @@ export function getAiChatStyles() {
       justify-content: center;
       width: 24px;
       height: 24px;
+      padding: 1.5px;
       flex-shrink: 0;
-      border-radius: 7px;
-      border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-      background: var(--accent-soft);
-      color: var(--accent);
+      border-radius: 50%;
+      border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+      background: var(--surface);
+      box-shadow: var(--shadow-sm);
     }
-    .agent-avatar svg { width: 16px; height: 16px; }
+    :root[data-theme="dark"] .agent-avatar { background: #26221e; }
+    .agent-avatar img { width: 100%; height: 100%; }
     .message-author {
       font-size: 12.5px;
       font-weight: 600;
@@ -1188,9 +1189,9 @@ export function getAiChatStyles() {
       display: flex;
       flex-direction: column;
       min-width: 0;
-      padding: 12px 12px 10px 16px;
+      padding: 10px 12px 9px 14px;
       border: 1px solid color-mix(in srgb, var(--border) 95%, transparent);
-      border-radius: 16px;
+      border-radius: 15px;
       background: color-mix(in srgb, var(--surface-muted) 52%, var(--surface));
       box-shadow: 0 4px 16px -6px rgba(15, 23, 42, .08);
       transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
@@ -1391,8 +1392,8 @@ export function getAiChatStyles() {
       .expanded .ai-chat-container { min-height: 0; }
       .chat-messages { padding: 10px 2px 18px; }
       .chat-empty { padding: 8px 0; }
-      .chat-empty-emblem { width: 46px; height: 46px; border-radius: 14px; margin-bottom: 10px; }
-      .chat-empty .empty-icon { width: 28px; height: 28px; }
+      .chat-empty-emblem { width: 42px; height: 42px; padding: 2.5px; margin-bottom: 8px; }
+      .chat-empty .empty-icon { width: 100%; height: 100%; }
       .chat-empty h2 { font-size: 1.08rem; }
       .chat-quick-flags, .help-scenarios { grid-template-columns: 1fr; }
       .inline-guide-head { align-items: flex-start; flex-direction: column; gap: 6px; }
