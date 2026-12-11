@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, existsSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,6 +99,7 @@ for (const shell of shells) {
       const result = spawnSync(shell, args, { cwd: f.root, env: f.env, encoding: 'utf8', timeout: 10_000 });
       ok(result);
       assert.match(result.stdout, /--configure/);
+      assert.match(result.stdout, /-p, --path/);
       assert.equal(f.calls(), '');
     }
     const result = f.run('echo sourced');
@@ -116,7 +117,7 @@ for (const shell of shells) {
     f.put(envFile, envContents);
     const homeFiles = readdirSync(f.home);
     const configFiles = readdirSync(join(f.prefix, 'etc/homebrew'));
-    for (const args of ['', '--configure', '--uninstall', '-u']) {
+    for (const args of ['', '--path /opt/brew', '--configure', '--configure --path /opt/brew', '--uninstall', '-u']) {
       const result = f.run(`
 detect_os() { echo 'unexpected OS detection' >&2; return 90; }
 find_existing_homebrew() { echo 'unexpected brew discovery' >&2; return 90; }
@@ -360,18 +361,18 @@ main ${args}
     assert.doesNotMatch(f.calls(), /brew --version/);
   });
 
-  test(`${label}: fresh install fetches and checks out main before successful update verification`, (t) => {
+  test(`${label}: fresh install fetches and checks out main before successful update verification without calling sudo on writable prefix`, (t) => {
     const f = fixture(t, shell);
     const template = join(f.root, 'brew.template');
     f.put(template, f.contents(join(f.prefix, 'bin/brew')));
     rmSync(join(f.prefix, 'bin/brew'));
     rmSync(join(f.prefix, '.git'), { recursive: true });
     const result = f.run(`
-sudo() { [[ "$1" == chown ]] || abort 'unexpected sudo operation'; }
 select_mirror <<<'1'
 install_homebrew arm64 macos
-`, { TEST_BREW_TEMPLATE: template });
+`, { TEST_BREW_TEMPLATE: template, HOMEBREW_NO_SUDO: '1' });
     ok(result);
+    assert.doesNotMatch(f.calls(), /^sudo /m);
     assert.match(f.calls(), /fetch --force --depth=1 origin \+refs\/heads\/main:refs\/remotes\/origin\/main/);
     assert.match(f.calls(), /checkout --force -B main origin\/main/);
     assert.doesNotMatch(f.calls(), /master|reset/);
@@ -562,6 +563,160 @@ printf 'DETECTED_VERSION=<%s>\\n' "$HOMEBREW_DETECTED_VERSION"
       assert.equal(f.calls(), 'brew shellenv\n');
     });
   }
+
+  test(`${label}: validate_custom_prefix enforces Homebrew 7 byte-length and boundary rules`, (t) => {
+    const f = fixture(t, shell);
+    const runRealPrefix = (code, overrides = {}) => f.run(`
+get_homebrew_prefix() {
+  local arch="$1" os="$2"
+  if [[ "$os" == "linux" ]]; then echo "/home/linuxbrew/.linuxbrew"
+  elif [[ "$arch" == "arm64" ]]; then echo "/opt/homebrew"
+  else echo "/usr/local"
+  fi
+}
+${code}
+`, overrides);
+
+    // Valid short paths pass within platform byte caps (9 bytes <= 10/13/26)
+    for (const [arch, os] of [['arm64', 'macos'], ['x86_64', 'macos'], ['x86_64', 'linux']]) {
+      const valid = runRealPrefix(`validate_custom_prefix /opt/brew ${arch} ${os} new && printf '%s\\n' "$RESOLVED_CUSTOM_PREFIX"`);
+      ok(valid);
+      assert.equal(valid.stdout.trim(), '/opt/brew');
+    }
+
+    // 14-byte path exceeds macOS arm64 (13) and Intel (10), but fits Linux (26)
+    const macTooLong = runRealPrefix('validate_custom_prefix /opt/homebrew2 arm64 macos new');
+    assert.equal(macTooLong.status, 1);
+    assert.match(macTooLong.stdout, /14 字节.*13 字节/);
+    assert.match(macTooLong.stdout, /bottles|Tier 3/);
+    const intelTooLong = runRealPrefix('validate_custom_prefix /opt/brew12 x86_64 macos new');
+    assert.equal(intelTooLong.status, 1);
+    assert.match(intelTooLong.stdout, /11 字节.*10 字节/);
+    const linuxFits = runRealPrefix('validate_custom_prefix /opt/homebrew2 x86_64 linux new && printf "%s\\n" "$RESOLVED_CUSTOM_PREFIX"');
+    ok(linuxFits);
+    assert.equal(linuxFits.stdout.trim(), '/opt/homebrew2');
+
+    // Multibyte UTF-8 characters are counted in bytes, not characters (/opt/酿酒厂 = 5 + 9 = 14 bytes > 13)
+    const utf8TooLong = runRealPrefix('validate_custom_prefix "/opt/酿酒厂" arm64 macos new');
+    assert.equal(utf8TooLong.status, 1);
+    assert.match(utf8TooLong.stdout, /14 字节.*13 字节/);
+
+    // Existing mode allows legacy custom prefixes longer than default length
+    const legacyExisting = runRealPrefix('validate_custom_prefix /opt/legacy-homebrew-installation arm64 macos existing && printf "%s\\n" "$RESOLVED_CUSTOM_PREFIX"');
+    ok(legacyExisting);
+    assert.equal(legacyExisting.stdout.trim(), '/opt/legacy-homebrew-installation');
+
+    // Rejects relative paths, invalid characters, system boundaries, $HOME and /usr/local misuse
+    for (const bad of ['relative/brew', './brew', '/opt/my brew', '/opt/a:b', '/opt//brew', '/opt/a/../brew', '/', '/usr', '/opt', '/tmp', '/Users', f.home]) {
+      const res = runRealPrefix('validate_custom_prefix "$BAD_PREFIX" x86_64 linux new', { BAD_PREFIX: bad });
+      assert.equal(res.status, 1, `expected rejection for ${bad}`);
+    }
+    assert.equal(runRealPrefix('validate_custom_prefix /usr/local arm64 macos new').status, 1);
+    assert.equal(runRealPrefix('validate_custom_prefix /usr/local x86_64 linux new').status, 1);
+    assert.equal(runRealPrefix('validate_custom_prefix /usr/local x86_64 linux existing').status, 1);
+    ok(runRealPrefix('validate_custom_prefix /usr/local arm64 macos existing'));
+    ok(runRealPrefix('validate_custom_prefix /usr/local x86_64 macos new'));
+
+    // CLI flag forms and missing-value errors
+    for (const missing of ['-p', '--path', '--path=', '--path --configure']) {
+      const res = f.run(`main ${missing}`);
+      assert.equal(res.status, 1, missing);
+      assert.match(res.stdout, /需要指定安装目录路径/);
+    }
+  });
+
+  test(`${label}: on-demand sudo triggers only when prefix requires privilege and respects HOMEBREW_NO_SUDO`, (t) => {
+    const f = fixture(t, shell);
+    const unownedDir = join(f.root, 'unowned-prefix');
+    mkdirSync(unownedDir, { recursive: true });
+
+    // Blocked by HOMEBREW_NO_SUDO when ownership check fails, offering --path guidance
+    const blocked = f.run(`
+is_owned_by_current_user() { return 1; }
+ensure_prefix_directories "$TARGET_DIR" "$TARGET_DIR" linux x86_64
+`, { TARGET_DIR: unownedDir, HOMEBREW_NO_SUDO: '1' });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stdout, /HOMEBREW_NO_SUDO/);
+    assert.match(blocked.stdout, /--path/);
+    assert.equal(f.calls(), '');
+
+    // Invokes sudo with -n when NONINTERACTIVE=1 and explains why sudo is needed
+    f.put(join(f.mockBin, 'sudo'), '#!/bin/bash\nprintf "sudo %s\\n" "$*" >> "$TEST_LOG"\nexit 0\n', true);
+    const escalated = f.run(`
+is_owned_by_current_user() { return 1; }
+ensure_prefix_directories "$TARGET_DIR" "$TARGET_DIR" macos arm64
+`, { TARGET_DIR: unownedDir, NONINTERACTIVE: '1' });
+    ok(escalated);
+    assert.match(escalated.stdout, /需要通过 sudo 提权/);
+    assert.match(f.calls(), /^sudo -n chown -R /m);
+  });
+
+  test(`${label}: end-to-end rootless custom --path install, --configure and --uninstall across macOS and Linux layouts`, (t) => {
+    const f = fixture(t, shell);
+    const realRoot = realpathSync(f.root);
+    const defaultLong = join(realRoot, 'platform-default-homebrew-prefix-dir');
+    const customMac = join(realRoot, 'hb-mac');
+    const customLinux = join(realRoot, 'hb-lin');
+    const template = join(realRoot, 'brew.template');
+    f.put(template, `#!/bin/bash
+printf 'brew %s\\n' "$*" >> "$TEST_LOG"
+SELF_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
+case "$1" in
+  --prefix) printf '%s\\n' "$SELF_DIR" ;;
+  --repo)
+    if [[ -d "$SELF_DIR/Homebrew/.git" ]]; then printf '%s\\n' "$SELF_DIR/Homebrew"; else printf '%s\\n' "$SELF_DIR"; fi ;;
+  --version) printf 'Homebrew 7.1.0\\n' ;;
+  update) exit 0 ;;
+  list) exit 0 ;;
+  cleanup) exit 0 ;;
+  shellenv) printf 'export PATH="%s/bin:$PATH"\\n' "$SELF_DIR" ;;
+  *) exit 0 ;;
+esac
+`, true);
+
+    // 1. Fresh rootless install on Linux via -p<dir> (creates Homebrew subdir + bin/brew symlink without sudo)
+    const linuxInstall = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$DEFAULT_LONG"; }
+detect_os() { echo linux; }
+detect_arch() { echo x86_64; }
+preflight_check() { return 0; }
+main "-p$CUSTOM_LINUX" <<<'1'
+`, { DEFAULT_LONG: defaultLong, CUSTOM_LINUX: customLinux, TEST_BREW_TEMPLATE: template, HOMEBREW_NO_SUDO: '1', OSTYPE: 'linux-gnu' });
+    ok(linuxInstall);
+    assert.doesNotMatch(f.calls(), /^sudo /m);
+    assert.equal(existsSync(join(customLinux, 'Homebrew/.git')), true);
+    assert.equal(existsSync(join(customLinux, 'bin/brew')), true);
+    assert.match(f.contents(join(customLinux, 'etc/homebrew/brew.env')), /HOMEBREW_API_DOMAIN=https:\/\/mirrors\.ustc\.edu\.cn\/homebrew-bottles\/api/);
+
+    // 2. --configure --path=<dir> switches mirror on custom installation even when default prefix also exists
+    const reconfig = f.run(`
+get_homebrew_prefix() { printf '%s\\n' "$TEST_PREFIX"; }
+detect_os() { echo linux; }
+detect_arch() { echo x86_64; }
+main --configure "--path=$CUSTOM_LINUX" <<<'3'
+`, { CUSTOM_LINUX: customLinux, HOMEBREW_NO_SUDO: '1', OSTYPE: 'linux-gnu' });
+    ok(reconfig);
+    assert.match(f.contents(join(customLinux, 'etc/homebrew/brew.env')), /mirrors\.tuna\.tsinghua\.edu\.cn/);
+    assert.equal(existsSync(join(f.prefix, 'etc/homebrew/brew.env')), false);
+
+    // 3. --configure --path on a non-existent custom path fails without running preflight or installing
+    const missingCustom = f.run(`
+main --configure --path "$MISSING_CUSTOM"
+`, { MISSING_CUSTOM: customMac });
+    assert.equal(missingCustom.status, 1);
+    assert.match(missingCustom.stdout, /不会安装/);
+    assert.equal(existsSync(customMac), false);
+
+    // 4. --uninstall --path removes custom directory without sudo and cleans shell profile
+    const uninstallRes = f.run(`
+detect_os() { echo linux; }
+detect_arch() { echo x86_64; }
+main --uninstall --path "$CUSTOM_LINUX" <<<'yes'
+`, { CUSTOM_LINUX: customLinux, HOMEBREW_NO_SUDO: '1', OSTYPE: 'linux-gnu' });
+    ok(uninstallRes);
+    assert.doesNotMatch(f.calls(), /^sudo /m);
+    assert.equal(existsSync(customLinux), false);
+  });
 }
 
 test('zsh PATH is written to ZDOTDIR and preserves its other configuration', { skip: !existsSync('/bin/zsh') }, (t) => {

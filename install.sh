@@ -94,7 +94,7 @@ detect_arch() {
     esac
 }
 
-# 获取 Homebrew 安装前缀
+# 获取平台默认 Homebrew 安装前缀
 get_homebrew_prefix() {
     local arch="$1"
     local os="$2"
@@ -105,6 +105,258 @@ get_homebrew_prefix() {
     else
         echo "/usr/local"
     fi
+}
+
+# 按 UTF-8 字节数计算路径长度（Homebrew 二进制重定位按字节限制前缀长度）
+byte_length() {
+    LC_ALL=C printf '%s' "$1" | wc -c | tr -d ' '
+}
+
+# 检查路径是否归当前有效用户所有（便于按需跳过 sudo，同时支持测试沙箱覆盖）
+is_owned_by_current_user() {
+    [[ -O "$1" ]]
+}
+
+# 计算需要 chown 时的目标属主（macOS 仅在当前用户属于 admin 组时使用 admin）
+target_owner_spec() {
+    local os="$1" user group
+    user="$(id -un)"
+    if [[ "$os" == "macos" ]] && [[ " $(id -Gn 2>/dev/null || true) " == *" admin "* ]]; then
+        printf '%s:admin\n' "$user"
+    else
+        group="$(id -gn 2>/dev/null || true)"
+        if [[ -n "$group" ]]; then
+            printf '%s:%s\n' "$user" "$group"
+        else
+            printf '%s\n' "$user"
+        fi
+    fi
+}
+
+# 校验系统保留目录及 $HOME 边界，防止自定义路径污染或误删用户主目录
+assert_safe_prefix_boundary() {
+    local candidate="$1" home_trimmed home_resolved
+    case "${candidate}/" in
+        / | /bin/ | /sbin/ | /usr/ | /etc/ | /private/etc/ | /var/ | /tmp/ | /private/ | /private/tmp/ | /private/var/ | /opt/ | /home/ | /Users/ | /root/ | /System/ | /Library/ | /Applications/ | *[[:space:]:]* | *//* | */./* | */../*)
+            abort "安装路径不能使用系统保留目录或包含特殊字符: $candidate"
+            ;;
+    esac
+    home_trimmed="${HOME%/}"
+    home_resolved="$(cd -P "$HOME" 2>/dev/null && pwd -P || printf '%s' "$home_trimmed")"
+    home_resolved="${home_resolved%/}"
+    if [[ -n "$home_trimmed" && "$candidate" == "$home_trimmed" ]] || [[ -n "$home_resolved" && "$candidate" == "$home_resolved" ]]; then
+        abort "安装路径不能直接设为当前用户主目录 ($candidate)，请指定独立的子目录（如 \"${home_trimmed}/.brew\"）。"
+    fi
+    if [[ -n "$home_trimmed" && "${home_trimmed}/" == "${candidate}/"* ]] || [[ -n "$home_resolved" && "${home_resolved}/" == "${candidate}/"* ]]; then
+        abort "安装路径不能是当前用户主目录的上级目录: $candidate"
+    fi
+}
+
+# 校验并规范化 -p / --path 自定义前缀（对齐 Homebrew 7 官方安装器规则）
+validate_custom_prefix() {
+    local raw="$1" arch="$2" os="$3" check_mode="${4:-new}"
+    local default_prefix prefix_parent resolved_parent resolved default_len resolved_len hint_example
+    [[ -n "$raw" ]] || abort "--path 需要指定安装目录路径。"
+    case "$raw" in
+        /*) ;;
+        *) abort "自定义安装路径必须是绝对路径: $raw（例如 \"${HOME%/}/.brew\" 或 /opt/brew）。" ;;
+    esac
+    case "${raw}/" in
+        *[[:space:]:]* | *//* | */./* | */../* | *$'\n'* | *$'\r'*)
+            abort "自定义安装路径格式无效（不能包含空格、冒号、连续斜杠或相对路径段 . / ..）: $raw"
+            ;;
+    esac
+
+    default_prefix="$(get_homebrew_prefix "$arch" "$os")"
+    raw="${raw%/}"
+    [[ -n "$raw" ]] || raw="/"
+
+    if [[ "$raw" == "$default_prefix" ]]; then
+        resolved="$default_prefix"
+    else
+        prefix_parent="$raw"
+        while [[ ! -e "$prefix_parent" ]]; do
+            prefix_parent="${prefix_parent%/*}"
+            prefix_parent="${prefix_parent:-/}"
+        done
+        [[ -d "$prefix_parent" ]] || abort "自定义安装路径的父路径不是目录: $prefix_parent"
+        resolved_parent="$(cd -P "$prefix_parent" 2>/dev/null && pwd -P)" || abort "无法访问路径的父目录: $prefix_parent"
+        if [[ "$prefix_parent" == "/" ]]; then
+            resolved="/${raw#/}"
+        else
+            resolved="${resolved_parent%/}${raw#"${prefix_parent%/}"}"
+        fi
+        resolved="${resolved%/}"
+        [[ -n "$resolved" ]] || resolved="/"
+    fi
+
+    if [[ "$resolved" == "/usr/local" ]]; then
+        if [[ "$os" != "macos" ]]; then
+            abort "Linux 不支持将系统共享目录 /usr/local 作为 Homebrew 路径。"
+        fi
+        if [[ "$check_mode" == "new" && "$default_prefix" != "/usr/local" ]]; then
+            abort "/usr/local 是系统共享目录（macOS Intel 默认前缀），当前平台 ($os $arch) 不能将其作为新安装的自定义路径。"
+        fi
+    elif [[ "$resolved" != "$default_prefix" ]]; then
+        assert_safe_prefix_boundary "$resolved"
+    fi
+
+    if [[ "$check_mode" == "new" && "$resolved" != "$default_prefix" ]]; then
+        default_len="$(byte_length "$default_prefix")"
+        resolved_len="$(byte_length "$resolved")"
+        if [[ "$resolved_len" -gt "$default_len" ]]; then
+            if [[ "$os" == "linux" ]] && [[ "$(byte_length "${HOME%/}/.brew")" -le "$default_len" ]]; then
+                hint_example="\"${HOME%/}/.brew\" 或 /opt/brew"
+            else
+                hint_example="/opt/brew"
+            fi
+            abort "自定义安装路径 \"$resolved\"（${resolved_len} 字节）超过当前平台默认路径 \"$default_prefix\" 的长度上限（${default_len} 字节）。\n  Homebrew 7 要求新安装的自定义前缀字节长度不超过默认路径，否则预编译包（bottles）无法重定位并会退化为 Tier 3 源码编译。\n  请改用不超过 ${default_len} 字节的短路径（如 ${hint_example}）。"
+        fi
+    fi
+
+    RESOLVED_CUSTOM_PREFIX="$resolved"
+}
+
+abort_sudo_required() {
+    local target="$1" os="$2" arch="$3" reason="$4" default_prefix max_len example_path shell_cmd
+    default_prefix="$(get_homebrew_prefix "$arch" "$os")"
+    max_len="$(byte_length "$default_prefix")"
+    if [[ "$os" == "linux" ]]; then
+        if [[ "$(byte_length "${HOME%/}/.brew")" -le "$max_len" ]]; then
+            example_path="\$HOME/.brew"
+        else
+            example_path="/opt/brew"
+        fi
+        shell_cmd="/bin/bash"
+    else
+        if [[ "$(byte_length "${HOME%/}/hb")" -le "$max_len" ]]; then
+            example_path="\$HOME/hb"
+        else
+            example_path="/opt/brew"
+        fi
+        shell_cmd="/bin/zsh"
+    fi
+    abort "${reason}\n  当前目标路径: $target\n  如果当前账号没有管理员 (sudo) 权限，可使用 --path 指定不超过 ${max_len} 字节的个人可写绝对路径（免 sudo 且支持预编译包 bottles），例如:\n    ${shell_cmd} -c \"\$(curl -fsSL https://brew-cn.mintimate.cn/install)\" -- --path \"${example_path}\"\n  或请系统管理员预先创建目标目录并赋权给当前账号后再运行。"
+}
+
+# 仅在当前用户权限不足以直接操作时调用 sudo
+run_with_sudo() {
+    local target="$1" os="$2" arch="$3"
+    shift 3
+    if [[ -n "${HOMEBREW_NO_SUDO:-}" && "${HOMEBREW_NO_SUDO}" != "0" ]]; then
+        abort_sudo_required "$target" "$os" "$arch" "当前环境已设置 HOMEBREW_NO_SUDO，且普通用户无权直接修改目标目录。"
+    fi
+    if ! command_exists sudo; then
+        abort_sudo_required "$target" "$os" "$arch" "未检测到 sudo 命令，且当前用户无权直接修改目标目录。"
+    fi
+    if [[ "${HOMEBREW_CN_SUDO_EXPLAINED:-false}" != true ]]; then
+        info "当前用户无权直接写入 $target，需要通过 sudo 提权初始化目录权限。"
+        if [[ "$os" == "linux" ]]; then
+            info "提示：若当前账号没有 sudo 权限，可按 Ctrl+C 取消，改用 --path \"\$HOME/.brew\"（路径不超过 26 字节）免 sudo 安装。"
+        fi
+        HOMEBREW_CN_SUDO_EXPLAINED=true
+    fi
+    local sudo_args=()
+    if [[ -n "${SUDO_ASKPASS:-}" ]]; then
+        sudo_args+=(-A)
+    elif [[ -n "${NONINTERACTIVE:-}" || -n "${CI:-}" ]]; then
+        sudo_args+=(-n)
+    fi
+    if ! sudo "${sudo_args[@]}" "$@"; then
+        abort_sudo_required "$target" "$os" "$arch" "sudo 提权执行失败，未能完成目录权限操作。"
+    fi
+}
+
+# 创建并确保安装目录与仓库目录对当前用户可写，优先使用普通用户权限
+ensure_prefix_directories() {
+    local prefix="$1" homebrew_repo="$2" os="$3" arch="$4" owner_spec
+    owner_spec="$(target_owner_spec "$os")"
+
+    if [[ "$prefix" == "/usr/local" ]]; then
+        # /usr/local 为系统共享目录，仅按需处理 Homebrew 子目录
+        local brew_dirs=(
+            "$prefix/bin"
+            "$prefix/etc"
+            "$prefix/include"
+            "$prefix/lib"
+            "$prefix/sbin"
+            "$prefix/share"
+            "$prefix/var"
+            "$prefix/opt"
+            "$prefix/Cellar"
+            "$prefix/Caskroom"
+            "$prefix/Homebrew"
+            "$prefix/Frameworks"
+        )
+        local dir dirs_need_mkdir=() dirs_need_chown=()
+        for dir in "${brew_dirs[@]}"; do
+            if [[ ! -d "$dir" ]]; then
+                if ! mkdir -p "$dir" 2>/dev/null; then
+                    dirs_need_mkdir+=("$dir")
+                    dirs_need_chown+=("$dir")
+                fi
+            elif ! is_owned_by_current_user "$dir"; then
+                dirs_need_chown+=("$dir")
+            elif [[ ! -w "$dir" ]]; then
+                chmod u+rwx "$dir" 2>/dev/null || dirs_need_chown+=("$dir")
+            fi
+        done
+        if [[ ${#dirs_need_mkdir[@]} -gt 0 || ${#dirs_need_chown[@]} -gt 0 ]]; then
+            info "创建/修复 Homebrew 安装目录权限 ($prefix) ..."
+            if [[ ${#dirs_need_mkdir[@]} -gt 0 ]]; then
+                run_with_sudo "$prefix" "$os" "$arch" mkdir -p "${dirs_need_mkdir[@]}"
+            fi
+            if [[ ${#dirs_need_chown[@]} -gt 0 ]]; then
+                run_with_sudo "$prefix" "$os" "$arch" chown "$owner_spec" "${dirs_need_chown[@]}"
+            fi
+        fi
+        return 0
+    fi
+
+    # 独立 Homebrew 目录（Linux / Apple Silicon / 自定义 --path）
+    if [[ ! -d "$prefix" ]]; then
+        info "创建 Homebrew 安装目录 $prefix ..."
+        if ! mkdir -p "$prefix" 2>/dev/null; then
+            run_with_sudo "$prefix" "$os" "$arch" mkdir -p "$prefix"
+        fi
+    fi
+    if ! is_owned_by_current_user "$prefix"; then
+        run_with_sudo "$prefix" "$os" "$arch" chown -R "$owner_spec" "$prefix"
+    elif [[ ! -w "$prefix" ]]; then
+        chmod u+rwx "$prefix" 2>/dev/null || run_with_sudo "$prefix" "$os" "$arch" chmod u+rwx "$prefix"
+    fi
+
+    local check_dir
+    for check_dir in "$prefix/bin" "$prefix/etc" "$prefix/etc/homebrew"; do
+        [[ -e "$check_dir" ]] || continue
+        if ! is_owned_by_current_user "$check_dir"; then
+            run_with_sudo "$prefix" "$os" "$arch" chown -R "$owner_spec" "$check_dir"
+        elif [[ -d "$check_dir" && ! -w "$check_dir" ]]; then
+            chmod u+rwx "$check_dir" 2>/dev/null || run_with_sudo "$prefix" "$os" "$arch" chmod u+rwx "$check_dir"
+        fi
+    done
+
+    if [[ "$homebrew_repo" != "$prefix" ]]; then
+        if [[ ! -d "$homebrew_repo" ]]; then
+            info "创建 Homebrew 仓库目录 $homebrew_repo ..."
+            if ! mkdir -p "$homebrew_repo" 2>/dev/null; then
+                run_with_sudo "$prefix" "$os" "$arch" mkdir -p "$homebrew_repo"
+            fi
+        fi
+        if ! is_owned_by_current_user "$homebrew_repo"; then
+            run_with_sudo "$prefix" "$os" "$arch" chown -R "$owner_spec" "$homebrew_repo"
+        elif [[ ! -w "$homebrew_repo" ]]; then
+            chmod u+rwx "$homebrew_repo" 2>/dev/null || run_with_sudo "$prefix" "$os" "$arch" chmod u+rwx "$homebrew_repo"
+        fi
+    fi
+}
+
+remove_path_on_demand_sudo() {
+    local target="$1" os="$2" arch="$3"
+    if rm -rf "$target" 2>/dev/null && [[ ! -e "$target" && ! -L "$target" ]]; then
+        return 0
+    fi
+    run_with_sudo "$target" "$os" "$arch" rm -rf "$target"
 }
 
 # ========== 前置检查 ==========
@@ -319,17 +571,17 @@ select_mirror() {
 install_homebrew() {
     local arch="$1"
     local os="$2"
-    local prefix
-    prefix="$(get_homebrew_prefix "$arch" "$os")"
+    local prefix="${3:-}"
+    if [[ -z "$prefix" ]]; then
+        prefix="$(get_homebrew_prefix "$arch" "$os")"
+    fi
 
-    # Determine HOMEBREW_REPOSITORY
+    # Determine HOMEBREW_REPOSITORY (对齐官方安装器：Linux 与 /usr/local 使用子目录 Homebrew)
     local homebrew_repo
-    if [[ "$os" == "linux" ]]; then
+    if [[ "$os" == "linux" || "$prefix" == "/usr/local" ]]; then
         homebrew_repo="$prefix/Homebrew"
-    elif [[ "$arch" == "arm64" ]]; then
-        homebrew_repo="$prefix"
     else
-        homebrew_repo="$prefix/Homebrew"
+        homebrew_repo="$prefix"
     fi
 
     # 新安装必须使用仍在更新的 main；冻结的 master 不能作为回退。
@@ -339,56 +591,8 @@ install_homebrew() {
     info "安装目录: $prefix"
     echo ""
 
-    # 创建安装目录并确保权限正确
-    if [[ "$os" == "linux" ]]; then
-        if [[ ! -d "$prefix" ]]; then
-            info "创建 Homebrew 安装目录 $prefix ..."
-            sudo mkdir -p "$prefix"
-        fi
-        sudo chown -R "$(whoami)" "$prefix"
-    elif [[ "$arch" == "arm64" ]]; then
-        # Apple Silicon: /opt/homebrew 整个目录归 Homebrew 所有
-        if [[ ! -d "$prefix" ]]; then
-            info "创建 Homebrew 安装目录 $prefix ..."
-            sudo mkdir -p "$prefix"
-        fi
-        sudo chown -R "$(whoami):admin" "$prefix"
-    else
-        # Intel Mac: /usr/local 通常已存在，但子目录可能没有写入权限
-        # 需要确保 Homebrew 所需的子目录存在且当前用户可写
-        local brew_dirs=(
-            "$prefix/bin"
-            "$prefix/etc"
-            "$prefix/include"
-            "$prefix/lib"
-            "$prefix/sbin"
-            "$prefix/share"
-            "$prefix/var"
-            "$prefix/opt"
-            "$prefix/Cellar"
-            "$prefix/Caskroom"
-            "$prefix/Homebrew"
-            "$prefix/Frameworks"
-        )
-        local dirs_to_fix=()
-        for dir in "${brew_dirs[@]}"; do
-            if [[ ! -d "$dir" ]] || [[ ! -w "$dir" ]]; then
-                dirs_to_fix+=("$dir")
-            fi
-        done
-        if [[ ${#dirs_to_fix[@]} -gt 0 ]]; then
-            info "创建/修复 Homebrew 安装目录权限 ($prefix) ..."
-            sudo mkdir -p "${dirs_to_fix[@]}"
-            sudo chown "$(whoami):admin" "${dirs_to_fix[@]}"
-        fi
-    fi
-
-    # For Linux, HOMEBREW_REPOSITORY is a subdirectory
-    if [[ "$homebrew_repo" != "$prefix" && ! -d "$homebrew_repo" ]]; then
-        info "创建 Homebrew 仓库目录 $homebrew_repo ..."
-        sudo mkdir -p "$homebrew_repo"
-        sudo chown -R "$(whoami)" "$homebrew_repo"
-    fi
+    # 创建安装目录并按需修复权限（普通用户已可写时不调用 sudo）
+    ensure_prefix_directories "$prefix" "$homebrew_repo" "$os" "$arch"
 
     # 使用 git clone 安装 Homebrew
     info "从 ${MIRROR_NAME} 克隆 Homebrew 仓库..."
@@ -539,11 +743,15 @@ update_and_verify() {
 }
 
 find_existing_homebrew() {
-    local candidate prefix
-    prefix="$(get_homebrew_prefix "$1" "$2")"
-    candidate="$prefix/bin/brew"
-    if [[ ! -x "$candidate" ]]; then
-        candidate="$(command -v brew 2>/dev/null || true)"
+    local arch="$1" os="$2" explicit_prefix="${3:-}" candidate prefix
+    if [[ -n "$explicit_prefix" ]]; then
+        candidate="$explicit_prefix/bin/brew"
+    else
+        prefix="$(get_homebrew_prefix "$arch" "$os")"
+        candidate="$prefix/bin/brew"
+        if [[ ! -x "$candidate" ]]; then
+            candidate="$(command -v brew 2>/dev/null || true)"
+        fi
     fi
     [[ -n "$candidate" && -x "$candidate" ]] || return 1
     EXISTING_PREFIX="$(run_brew_clean "$candidate" --prefix)" || abort "无法读取已有 Homebrew 的安装路径。"
@@ -899,8 +1107,25 @@ show_finish_info() {
 uninstall_homebrew() {
     local arch="$1"
     local os="$2"
-    local prefix
-    prefix="$(get_homebrew_prefix "$arch" "$os")"
+    local explicit_prefix="${3:-}"
+    local default_prefix prefix candidate discovered_prefix
+    default_prefix="$(get_homebrew_prefix "$arch" "$os")"
+    if [[ -n "$explicit_prefix" ]]; then
+        prefix="$explicit_prefix"
+    elif [[ -f "$default_prefix/bin/brew" ]]; then
+        prefix="$default_prefix"
+    else
+        candidate="$(command -v brew 2>/dev/null || true)"
+        discovered_prefix=""
+        if [[ -n "$candidate" && -x "$candidate" ]]; then
+            discovered_prefix="$(run_brew_clean "$candidate" --prefix 2>/dev/null || true)"
+        fi
+        if [[ "$discovered_prefix" == /* && -f "$discovered_prefix/bin/brew" ]]; then
+            prefix="$discovered_prefix"
+        else
+            prefix="$default_prefix"
+        fi
+    fi
 
     echo ""
     echo -e "${BOLD}${RED}============================================${NC}"
@@ -912,13 +1137,17 @@ uninstall_homebrew() {
     if [[ ! -f "$prefix/bin/brew" ]]; then
         warn "未检测到 Homebrew 安装（$prefix/bin/brew 不存在）。"
         echo ""
-        echo -e "如果 Homebrew 安装在其他位置，你可以手动删除相关目录。"
-        echo -e "常见安装位置："
+        echo -e "如果 Homebrew 安装在自定义位置，可通过 ${CYAN}--uninstall --path <目录>${NC} 指定，或手动删除相关目录。"
+        echo -e "默认安装位置："
         echo -e "  ${CYAN}/opt/homebrew${NC}                  (macOS Apple Silicon)"
         echo -e "  ${CYAN}/usr/local${NC}                     (macOS Intel)"
         echo -e "  ${CYAN}/home/linuxbrew/.linuxbrew${NC}     (Linux)"
         echo ""
         exit 1
+    fi
+
+    if [[ "$prefix" != "$default_prefix" && ! ( "$os" == "macos" && "$prefix" == "/usr/local" ) ]]; then
+        assert_safe_prefix_boundary "$prefix"
     fi
 
     info "检测到 Homebrew 安装在: ${BOLD}$prefix${NC}"
@@ -994,18 +1223,8 @@ uninstall_homebrew() {
     # 参考官方卸载脚本定义的目录列表
     local homebrew_dirs=()
 
-    if [[ "$os" == "linux" ]]; then
-        # Linux: 整个 /home/linuxbrew/.linuxbrew 都是 Homebrew 的
-        homebrew_dirs=(
-            "$prefix"
-        )
-    elif [[ "$arch" == "arm64" ]]; then
-        # Apple Silicon: 整个 /opt/homebrew 都是 Homebrew 的
-        homebrew_dirs=(
-            "$prefix"
-        )
-    else
-        # Intel Mac: /usr/local 下需要精确删除 Homebrew 相关子目录
+    if [[ "$prefix" == "/usr/local" ]]; then
+        # /usr/local 为共享系统目录，精确删除 Homebrew 相关子目录
         homebrew_dirs=(
             "$prefix/Homebrew"
             "$prefix/Caskroom"
@@ -1018,6 +1237,11 @@ uninstall_homebrew() {
             "$prefix/share/zsh/site-functions/_brew"
             "$prefix/var/homebrew"
             "$prefix/opt"
+        )
+    else
+        # 独立 Homebrew 目录（/home/linuxbrew/.linuxbrew、/opt/homebrew 或自定义 --path 目录）
+        homebrew_dirs=(
+            "$prefix"
         )
     fi
 
@@ -1036,9 +1260,9 @@ uninstall_homebrew() {
     fi
 
     for dir in "${homebrew_dirs[@]}"; do
-        if [[ -e "$dir" ]]; then
+        if [[ -e "$dir" || -L "$dir" ]]; then
             echo -e "  ${RED}删除:${NC} $dir"
-            sudo rm -rf "$dir"
+            remove_path_on_demand_sudo "$dir" "$os" "$arch"
         fi
     done
 
@@ -1070,32 +1294,67 @@ uninstall_homebrew() {
 }
 
 # ========== 主流程 ==========
+show_usage() {
+    echo "用法: install.sh [选项]"
+    echo "  -p, --path <目录>  指定 Homebrew 安装目录（新安装要求绝对路径且字节长度不超过平台默认路径；个人可写目录免 sudo）"
+    echo "  --configure        仅为已有 Homebrew 配置镜像（选择 4 恢复官方源），不安装或升级 Homebrew"
+    echo "  --uninstall, -u    卸载 Homebrew，并备份/清理本脚本管理的配置"
+    echo "  --help, -h         显示此帮助信息"
+}
+
 main() {
-    local mode="install" os arch prefix homebrew_repo
-    case "${1:-}" in
-        --configure) mode="configure" ;;
-        --uninstall|-u) mode="uninstall" ;;
-        --help|-h)
-            echo "用法: install.sh [--configure | --uninstall]"
-            echo "  --configure  仅为已有 Homebrew 配置镜像（选择 4 恢复官方源），不安装或升级 Homebrew"
-            echo "  --uninstall  卸载 Homebrew，并备份/清理本脚本管理的配置"
-            return 0
-            ;;
-        "") ;;
-        *) abort "未知参数: $1。使用 --help 查看用法。" ;;
-    esac
-    [[ $# -le 1 ]] || abort "一次只能指定一个操作。"
+    local mode="install" mode_set=false custom_prefix="" target_prefix="" os arch prefix homebrew_repo
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --configure)
+                [[ "$mode_set" == false ]] || abort "一次只能指定一个操作。"
+                mode="configure"
+                mode_set=true
+                ;;
+            --uninstall|-u)
+                [[ "$mode_set" == false ]] || abort "一次只能指定一个操作。"
+                mode="uninstall"
+                mode_set=true
+                ;;
+            -p|--path)
+                [[ $# -ge 2 && -n "${2:-}" && "${2:-}" != -* ]] || abort "$1 需要指定安装目录路径。"
+                custom_prefix="$2"
+                shift
+                ;;
+            -p*)
+                custom_prefix="${1#-p}"
+                [[ -n "$custom_prefix" ]] || abort "-p 需要指定安装目录路径。"
+                ;;
+            --path=*)
+                custom_prefix="${1#--path=}"
+                [[ -n "$custom_prefix" ]] || abort "--path 需要指定安装目录路径。"
+                ;;
+            --help|-h)
+                show_usage
+                return 0
+                ;;
+            *)
+                abort "未知参数: $1。使用 --help 查看用法。"
+                ;;
+        esac
+        shift
+    done
+
     check_not_root
     os="$(detect_os)"
     arch="$(detect_arch)"
+    if [[ -n "$custom_prefix" ]]; then
+        validate_custom_prefix "$custom_prefix" "$arch" "$os" existing
+        target_prefix="$RESOLVED_CUSTOM_PREFIX"
+    fi
     info "检测到系统: ${BOLD}$os${NC} (${arch})"
 
     if [[ "$mode" == "uninstall" ]]; then
-        uninstall_homebrew "$arch" "$os"
+        uninstall_homebrew "$arch" "$os" "$target_prefix"
         return
     fi
 
-    if find_existing_homebrew "$arch" "$os"; then
+    if find_existing_homebrew "$arch" "$os" "$target_prefix"; then
         prefix="$EXISTING_PREFIX"
         homebrew_repo="$EXISTING_REPOSITORY"
         check_macos_support "$os" "$arch" existing
@@ -1126,13 +1385,21 @@ main() {
         info "需要更新 Homebrew 时，请先确认系统符合上方兼容要求，再重新打开终端运行 brew update。"
     else
         if [[ "$mode" == "configure" ]]; then
-            abort "未找到已有 Homebrew。--configure 只负责配置，不会安装；请先运行不带参数的安装命令。"
+            if [[ -n "$target_prefix" ]]; then
+                abort "未在指定路径找到已有 Homebrew ($target_prefix/bin/brew)。--configure 只负责配置，不会安装；如需安装到该目录请去掉 --configure。"
+            fi
+            abort "未找到已有 Homebrew。--configure 只负责配置，不会安装；请先运行不带 --configure 的安装命令（自定义目录可配合 --path 指定）。"
+        fi
+        if [[ -n "$custom_prefix" ]]; then
+            validate_custom_prefix "$custom_prefix" "$arch" "$os" new
+            prefix="$RESOLVED_CUSTOM_PREFIX"
+        else
+            prefix="$(get_homebrew_prefix "$arch" "$os")"
         fi
         check_macos_support "$os" "$arch" new
         select_mirror
         preflight_check "$os"
-        install_homebrew "$arch" "$os"
-        prefix="$(get_homebrew_prefix "$arch" "$os")"
+        install_homebrew "$arch" "$os" "$prefix"
     fi
     show_finish_info "$prefix" "$os"
 }
