@@ -31,17 +31,21 @@ ${supportCode}
 
     // Update macOS commands
     const macInstall = document.getElementById('install-command-macos');
+    const macCustomInstall = document.getElementById('custom-install-command-macos');
     const macUninstall = document.getElementById('uninstall-command-macos');
     const macConfigure = document.getElementById('configure-command-macos');
     if (macInstall) macInstall.textContent = '/bin/zsh -c "$(curl -fsSL ' + baseUrl + '/install)"';
+    if (macCustomInstall) macCustomInstall.textContent = '/bin/zsh -c "$(curl -fsSL ' + baseUrl + '/install)" -- --path /opt/brew';
     if (macUninstall) macUninstall.textContent = '/bin/zsh -c "$(curl -fsSL ' + baseUrl + '/install)" -- --uninstall';
     if (macConfigure) macConfigure.textContent = '/bin/zsh -c "$(curl -fsSL ' + baseUrl + '/install)" -- --configure';
 
     // Update Linux commands
     const linInstall = document.getElementById('install-command-linux');
+    const linCustomInstall = document.getElementById('custom-install-command-linux');
     const linUninstall = document.getElementById('uninstall-command-linux');
     const linConfigure = document.getElementById('configure-command-linux');
     if (linInstall) linInstall.textContent = '/bin/bash -c "$(curl -fsSL ' + baseUrl + '/install)"';
+    if (linCustomInstall) linCustomInstall.textContent = '/bin/bash -c "$(curl -fsSL ' + baseUrl + '/install)" -- --path "$HOME/.brew"';
     if (linUninstall) linUninstall.textContent = '/bin/bash -c "$(curl -fsSL ' + baseUrl + '/install)" -- --uninstall';
     if (linConfigure) linConfigure.textContent = '/bin/bash -c "$(curl -fsSL ' + baseUrl + '/install)" -- --configure';
 

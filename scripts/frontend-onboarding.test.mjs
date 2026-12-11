@@ -124,8 +124,17 @@ test('install and configure commands use the correct shell and preserve the exis
     assert.equal(byId('configure-command-' + os).textContent, install + ' -- --configure');
     assert.equal(byId('uninstall-command-' + os).textContent, install + ' -- --uninstall');
   }
+  assert.equal(
+    byId('custom-install-command-macos').textContent,
+    '/bin/zsh -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --path /opt/brew',
+  );
+  assert.equal(
+    byId('custom-install-command-linux').textContent,
+    '/bin/bash -c "$(curl -fsSL https://brew-cn.mintimate.cn/install)" -- --path "$HOME/.brew"',
+  );
   const preview = createPage({ host: 'preview.example.com' });
   assert.match(preview.byId('configure-command-macos').textContent, /https:\/\/preview\.example\.com\/install/);
+  assert.match(preview.byId('custom-install-command-linux').textContent, /https:\/\/preview\.example\.com\/install.*-- --path "\$HOME\/\.brew"/);
 });
 
 test('task selection survives an operating system switch and remains mutually exclusive', () => {
