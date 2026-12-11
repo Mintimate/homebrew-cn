@@ -19,6 +19,7 @@ Use for pasted `brew doctor` output or BrewUI's **诊断 → 复制 brew doctor 
 ## Decisions
 
 - **Non-standard origin:** compare reported `ORIGIN`, effective `HOMEBREW_BREW_GIT_REMOTE`, prefix and launch environment using [configuration-compare.md](configuration-compare.md). A domestic mirror may be intentional. Neither automatically restore GitHub nor dismiss the warning. Only a deliberate restore request uses the restore-official flow.
+- **Non-default prefix:** in Homebrew 7, custom prefixes installed via `--path` whose UTF-8 byte length does not exceed the platform default (`/home/linuxbrew/.linuxbrew` 26B, `/opt/homebrew` 13B, `/usr/local` 10B) still relocate prebuilt bottles, whereas longer prefixes fall back to source builds and some packages may assume the default path. Check whether the custom path was intentional (e.g. non-sudo install) or accidental Rosetta `/usr/local` on Apple Silicon before suggesting reinstallation.
 - **Deprecated/disabled software:** retain the reported distinction; the combined heading alone does not say which package is disabled. Verify current metadata, installed versions and dependents before suggesting a replacement. Do not guess a replacement from a familiar package name, or uninstall dependencies to make Doctor quiet.
 - **Kegs without formulae:** installed files can remain usable even when their definition disappears. Inspect receipts and dependents; do not assume reinstalling the same name will work or remove the keg automatically.
 - **Unbrewed dylibs:** identify the owning application and whether a source build actually fails. Preserve third-party files; do not propose `sudo rm`, wildcard deletion or recursive ownership changes.
@@ -65,6 +66,17 @@ For a single recognized warning, use its specific installation impact and action
     "message": "你可能正在使用国内镜像，也就是帮助下载的替代服务器。这个提示本身不能证明更新失败，也不表示必须改回官方地址。",
     "suggestion": "先说明是否真的遇到了更新失败，以及是在 Homebrew 应用还是终端里发生；需要时再用配置报告核对更新地址。",
     "verification": "确认设置后，在原来出问题的位置重试更新，再检查这条自检提示。若修改了应用使用的设置，先完全退出并重开应用。",
+    "commands": ["brew config"]
+  },
+  "doctor_nondefault_prefix": {
+    "severity": "warning",
+    "title": "Homebrew 安装在非默认目录",
+    "impact_scope": "涉及自定义安装前缀下的软件包兼容与构建方式；若在 Apple Silicon 上误装到 /usr/local，还会涉及架构兼容。",
+    "installation_impact": "使用 --path 安装且路径字节长度不超过平台默认上限时，Homebrew 7 仍可重定位大多数预编译包；若超过长度上限或个别软件写死默认路径，可能需要从源码编译或安装失败。",
+    "action_required": "若是因无 sudo 权限等原因主动指定 --path 且日常安装正常，可以保留；若遇到频繁编译失败或误用 Rosetta 路径，再评估迁移回默认目录。",
+    "message": "自检提示当前安装位置不是该系统的默认路径。主动使用 --path 安装（如免 sudo 个人目录）属于常见原因，本身不代表 Homebrew 损坏。",
+    "suggestion": "先确认这个目录是否为你主动指定的（例如无管理员权限时使用 --path），以及当前是否有具体软件安装失败；需要核对路径和架构时可运行 brew config。",
+    "verification": "若保留当前自定义目录，重试实际需要安装的软件确认可用即可；若迁移到默认目录，完成后在新终端运行 brew config 和 brew doctor 核对。",
     "commands": ["brew config"]
   },
   "doctor_deprecated_casks": {

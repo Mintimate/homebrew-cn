@@ -72,6 +72,9 @@ test('generated skill supplies desktop support, shared config, direct streaming 
   assert.match(prompt, /XDG_CONFIG_HOME/);
   assert.match(prompt, /NAME=value/);
   assert.match(prompt, /\$\(brew --prefix\)\/etc\/homebrew\/brew\.env/);
+  assert.match(prompt, /on-demand `sudo`/);
+  assert.match(prompt, /--path/);
+  assert.match(prompt, /26 bytes/);
   assert.ok(prompt.includes(HOMEBREW_CN_CONFIGURE_COMMAND));
   assert.match(prompt, /Stream directly|streaming/i);
   assert.match(buildIntentClassificationPrompt(), /终端已换源但桌面端很慢/);
