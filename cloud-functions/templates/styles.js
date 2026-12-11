@@ -328,18 +328,8 @@ ${getAiChatStyles()}
     .video-direct-link:hover .video-play { transform: scale(1.1); box-shadow: 0 6px 16px rgba(194, 65, 12, .48); }
     .video-play .icon { width: 13px; height: 13px; margin-left: 1px; }
 
-    /* ===== 核心特性 4 宫格 ===== */
-    .feature-highlights { margin-top: 22px; padding: 16px 0; border-block: 1px solid var(--border-subtle); }
-    .feature-highlights ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; list-style: none; margin: 0; padding: 0; }
-    .feature-highlights li { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border-radius: 12px; border: 1px solid transparent; transition: background-color .18s ease, border-color .18s ease, transform .2s var(--ease-spring), box-shadow .18s ease; }
-    .feature-highlights li:hover { background: var(--surface); border-color: var(--border-subtle); box-shadow: var(--shadow-sm); transform: translateY(-2px); }
-    .feature-symbol { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, var(--accent) 12%, var(--surface))); color: var(--accent); transition: transform .22s var(--ease-spring); }
-    .feature-highlights li:hover .feature-symbol { transform: scale(1.06) rotate(-3deg); }
-    .feature-highlights h2 { font-size: .875rem; font-weight: 640; }
-    .feature-highlights p { margin-top: 3px; color: var(--text-muted); font-size: .8125rem; line-height: 1.55; overflow-wrap: anywhere; }
-
     /* ===== 指引与 FAQ ===== */
-    .quick-help-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 22px; }
+    .quick-help-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 20px; }
     .quick-help-panel, .support-details { min-width: 0; padding: 0 22px; transition: border-color .18s ease; }
     .quick-help-panel:hover, .support-details:hover { border-color: var(--border); }
     .quick-help-panel > summary { min-height: 58px; }
@@ -457,7 +447,6 @@ ${getAiChatStyles()}
 
     /* ===== 响应式布局 ===== */
     @media (max-width: 960px) {
-      .feature-highlights ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
       .project-overview { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 800px) {
@@ -495,11 +484,6 @@ ${getAiChatStyles()}
       .cmd-box-modern { font-size: 13px; }
       .copy-btn-modern { width: 40px; height: 40px; }
       .steps-grid, .merged-grid, .path-grid { grid-template-columns: 1fr; gap: 20px; }
-      .feature-highlights { margin-top: 18px; padding-block: 14px; }
-      .feature-highlights ul { gap: 10px; }
-      .feature-highlights li { gap: 10px; padding: 10px; }
-      .feature-symbol { width: 32px; height: 32px; border-radius: 9px; }
-      .feature-symbol .icon { width: 16px; height: 16px; }
       .video-direct-link { flex-direction: column; align-items: stretch; gap: 12px; }
       .video-cover { width: 100%; }
       .section { padding: 22px 0; }

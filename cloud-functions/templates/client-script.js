@@ -151,10 +151,8 @@ ${supportCode}
     window.switchTerminalTab = function(tabId, options = {}) {
         const prev = currentTerminalTab;
         currentTerminalTab = tabId;
-        ['quick-help', 'feature-highlights'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.hidden = tabId === 'ai-chat';
-        });
+        const quickHelp = document.getElementById('quick-help');
+        if (quickHelp) quickHelp.hidden = tabId === 'ai-chat';
         syncControlGroup('.terminal-tab', t => t.dataset.tab === tabId, { roving: true });
         document.querySelectorAll('.terminal-panel').forEach(p => {
             const active = p.id === 'panel-' + tabId;

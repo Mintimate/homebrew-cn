@@ -2,17 +2,31 @@ export function getAiChatStyles() {
   return `
     /* ===== AI 排障现代面板：去多余框线 + 居中阅读列 + 自然流式节奏 ===== */
     .terminal-body:has(#panel-ai-chat.active) { padding: 14px 20px 18px; }
+    #panel-ai-chat.active { min-height: 0; }
     .ai-chat-container {
       --chat-column: 760px;
       --chat-height: calc(var(--workspace-body-h) - 32px);
       display: flex;
       flex-direction: column;
-      flex: 1;
+      flex: 0 0 auto;
       min-height: 0;
       height: var(--chat-height);
+      max-height: var(--chat-height);
     }
-    .ai-chat-container:has(.chat-empty:not([hidden])) { height: auto; min-height: var(--chat-height); }
-    .expanded .ai-chat-container:has(.chat-empty:not([hidden])) { min-height: 100%; }
+    .ai-chat-container:has(.chat-empty:not([hidden])) {
+      height: auto;
+      min-height: var(--chat-height);
+      max-height: none;
+    }
+    .expanded .terminal-body:has(#panel-ai-chat.active) { overflow: hidden; }
+    .expanded #panel-ai-chat { height: 100%; min-height: 0; }
+    .expanded .ai-chat-container,
+    .expanded .ai-chat-container:has(.chat-empty:not([hidden])) {
+      flex: 1 1 0%;
+      height: 100%;
+      min-height: 0;
+      max-height: none;
+    }
 
     /* 轻量顶栏：不重复品牌大块头，仅保留安静的状态与操作 */
     .chat-top-actions {
@@ -20,6 +34,7 @@ export function getAiChatStyles() {
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      flex-shrink: 0;
       width: 100%;
       max-width: var(--chat-column);
       margin: 0 auto 8px;

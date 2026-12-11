@@ -1,11 +1,4 @@
-// 核心特性、教程和折叠帮助沿用线上页面结构。
-export function getFeatures() {
-  return `
-    <section class="feature-highlights" id="feature-highlights" aria-label="脚本核心特性">
-    <ul><li><span class="feature-symbol"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></svg></span><div><h2>多镜像可选</h2><p>中科大、阿里云、清华等镜像</p></div></li><li><span class="feature-symbol"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"></rect><line x1="8" x2="16" y1="21" y2="21"></line><line x1="12" x2="12" y1="17" y2="21"></line></svg></span><div><h2>跨平台兼容</h2><p>macOS / Linux，自动识别架构</p></div></li><li><span class="feature-symbol"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19h8"></path><path d="m4 17 6-6-6-6"></path></svg></span><div><h2>终端 / 桌面共享</h2><p>镜像写入 brew.env，路径单独配置</p></div></li><li><span class="feature-symbol"><svg class="icon " xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg></span><div><h2>配置自动备份</h2><p>修改已有配置前保留备份</p></div></li></ul>
-  </section>`;
-}
-
+// 视频教程、快速帮助与镜像参考。
 export function getVideoCard() {
   return `
     <a class="video-direct-link" href="https://www.bilibili.com/video/BV1AEX9BsELi/" target="_blank" rel="noopener noreferrer" aria-label="在 Bilibili 观看 Homebrew 安装教程">

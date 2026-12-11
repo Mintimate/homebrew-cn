@@ -316,7 +316,7 @@ test('ARIA keyboard tabs switch operating systems and workspaces while preservin
   workspaceTabs.dispatch('keydown', { key: 'End' });
   assert.equal(byId('panel-ai-chat').hidden, false);
   assert.equal(byId('quick-help').hidden, true);
-  assert.equal(byId('feature-highlights').hidden, true);
+  assert.equal(byId('feature-highlights'), null);
   workspaceTabs.dispatch('keydown', { key: 'Home' });
   assert.equal(byId('panel-install').hidden, false);
   assert.equal(byId('quick-help').hidden, false);
